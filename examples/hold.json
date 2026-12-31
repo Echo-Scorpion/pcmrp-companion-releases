@@ -1,0 +1,56 @@
+{
+  "schema": "pcmrp-source-readiness-1",
+  "synthetic": true,
+  "issue": 12,
+  "pr": 14,
+  "branch": "demo/guide",
+  "contracts": "unchanged",
+  "migrations": "none",
+  "recovery": "Revert the changes to the example guide.",
+  "user_visible_changes": [
+    "The example guide explains how to reopen an export."
+  ],
+  "deferred": [
+    "New print templates"
+  ],
+  "skips": [
+    "Hardware checks outside the documentation change."
+  ],
+  "reviewed_sha": "cccccccccccccccccccccccccccccccccccccccc",
+  "tested_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "merged_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "source_status": "hold",
+  "scope": "source-only",
+  "checks": {
+    "source": {
+      "sha": "dddddddddddddddddddddddddddddddddddddddd",
+      "jobs": {
+        "examples": "pass",
+        "documentation": "pass",
+        "clients": "pass",
+        "interface.tests": "pass",
+        "interface.lint": "pass",
+        "interface.walkthrough": "pass",
+        "materials": "pass"
+      }
+    },
+    "extended": {
+      "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "jobs": {
+        "vitest": "pass",
+        "windows": "skipped"
+      }
+    }
+  },
+  "desktop": null,
+  "service": null,
+  "service_route": "blocked",
+  "compatibility": null,
+  "open": [
+    "Source checks ran on a previous revision.",
+    "The Windows check was skipped."
+  ],
+  "windows_open": [],
+  "installer_verified": false,
+  "production_authorized": false
+}

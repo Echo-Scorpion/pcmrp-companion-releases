@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "System.Security.Cryptography.Pkcs": {
+        "type": "Transitive",
+        "resolved": "10.0.16",
+        "contentHash": "gRnExUQuTqqhqKjmluyrH+oALicoAA+2wXWgT4zEIwOdLkNdcZwnUh4nEjyNh1HjhFEQLDwA2fCibQaNbMPKag=="
+      },
+      "Companion.PracticeRunner": {
+        "type": "Project",
+        "dependencies": {
+          "Companion.ReleaseProtocol": "[0.1.0-alpha.1, )"
+        }
+      },
+      "Companion.ReleaseDesk": {
+        "type": "Project",
+        "dependencies": {
+          "Companion.PracticeRunner": "[0.1.0-alpha.1, )",
+          "Companion.ReleaseProtocol": "[0.1.0-alpha.1, )"
+        }
+      },
+      "Companion.ReleaseProtocol": {
+        "type": "Project",
+        "dependencies": {
+          "System.Security.Cryptography.Pkcs": "[10.0.16, )"
+        }
+      }
+    }
+  }
+}

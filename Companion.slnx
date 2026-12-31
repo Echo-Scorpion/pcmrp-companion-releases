@@ -1,0 +1,9 @@
+<Solution>
+  <Project Path="src/Protocol/Protocol.csproj" />
+  <Project Path="tests/Tests.csproj" />
+  <Project Path="src/Cli/Cli.csproj" />
+  <Project Path="src/Core/Core.csproj" />
+  <Project Path="src/PracticeRunner/PracticeRunner.csproj" />
+  <Project Path="src/Desktop/Desktop.csproj" />
+  <Project Path="tools/DesktopChecks/DesktopChecks.csproj" />
+</Solution>

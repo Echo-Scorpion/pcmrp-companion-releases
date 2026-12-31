@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Companion.ReleaseDesk</AssemblyName>
+    <RootNamespace>Companion.Releases</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Protocol/Protocol.csproj" />
+    <ProjectReference Include="../PracticeRunner/PracticeRunner.csproj" />
+  </ItemGroup>
+</Project>
