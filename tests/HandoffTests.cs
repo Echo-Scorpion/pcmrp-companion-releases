@@ -85,6 +85,44 @@ public sealed class HandoffTests : IDisposable
     }
 
     [Fact]
+    public void PrepareFilesWithoutAuthorizationAndDeliverOnlyNewDecisionRecords()
+    {
+        var cache = Path.Combine(root, "payloads");
+        var result = Prestage.Prepare(plan, cache);
+        Assert.Equal(7, Directory.GetFiles(cache).Length);
+        Assert.False(result.SafeToDisconnect);
+        Assert.False(result.DeploymentAuthorized);
+        Assert.False(File.Exists(Path.Combine(cache, "approval.p7m")));
+        Assert.ThrowsAny<IOException>(() => Prestage.Prepare(plan, cache));
+        var review = Handoff.Review(plan);
+        var signed = Handoff.Seal(plan, review.DecisionSha256!, delivery, cert);
+        foreach (var path in Directory.GetFiles(cache))
+            Assert.Equal(Wire.Digest(File.ReadAllBytes(path)),
+                Wire.Digest(File.ReadAllBytes(Path.Combine(delivery, Path.GetFileName(path)))));
+        Directory.CreateDirectory(Path.Combine(cache, "receipts"));
+        foreach (var key in Evidence.Required)
+        {
+            var relative = Path.Combine("receipts", key + ".bin");
+            File.Copy(Path.Combine(delivery, relative), Path.Combine(cache, relative));
+        }
+        foreach (string name in new[] { "evidence.json", "distribution.p7m", "approval.p7m" })
+            File.Copy(Path.Combine(delivery, name), Path.Combine(cache, name));
+        var p = ReviewInput.Load(profile);
+        var order = Selection.Check(cache, new Trust(p.PublisherSha256, input.OperatorSha256, input.Destination),
+            Approval.Connected, DateTimeOffset.UtcNow);
+        Assert.Equal(signed.OperationId, order.Approval.OperationId);
+    }
+
+    [Fact]
+    public void ChangedSetupCannotBeCached()
+    {
+        File.AppendAllText(input.Setup, "changed");
+        var cache = Path.Combine(root, "payloads");
+        Assert.Throws<InvalidDataException>(() => Prestage.Prepare(plan, cache));
+        Assert.False(Directory.Exists(cache));
+    }
+
+    [Fact]
     public void NoFreshStartAtOrAfterTheLastSafeInstant()
     {
         var review = Handoff.Review(plan);

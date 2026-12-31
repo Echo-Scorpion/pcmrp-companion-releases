@@ -6,6 +6,7 @@ const string help = """
     Companion Releases - local review and operator handoff
       inspect PROFILE                 verify a trusted local review profile
       evidence PROFILE INDEX          match local evidence to the signed pair
+      prepare-cache PLAN NEW          stage seven inert files in a private Windows folder
       review-handoff PLAN             verify the full release and list any open requirements
       sign-handoff PLAN SHA256 NEW    sign the reviewed selection into a new private folder on Windows
       github                          read only the public Companion checks on main
@@ -38,6 +39,10 @@ try
         case ["evidence", var review, var index]:
             output = Qualification.Read(ReviewInput.InspectProfile(review), index);
             code = 3; // Local evidence review never releases a production hold.
+            break;
+        case ["prepare-cache", var cachePlan, var newCache]:
+            if (!OperatingSystem.IsWindows()) throw new InvalidDataException("Prepare private files on Windows.");
+            output = Prestage.PrepareWindows(cachePlan, newCache);
             break;
         case ["review-handoff", var spec]:
             var handoff = Handoff.Review(spec);

@@ -169,7 +169,7 @@ public static class Handoff
     }
 
     [SupportedOSPlatform("windows")]
-    private static void PrivateWindowsRoot(string path)
+    internal static void PrivateWindowsRoot(string path)
     {
         CheckFolder(path);
         using var user = WindowsIdentity.GetCurrent();

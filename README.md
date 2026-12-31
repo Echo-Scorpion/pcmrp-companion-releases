@@ -59,12 +59,14 @@ Use `--help` for the full command list. Exit 0 indicates command success, 1 indi
 
 ## Review a handoff
 
+Use `prepare-cache PLAN NEW_FOLDER` to stage the [seven release files](docs/protocol.md#prepare-the-large-files-before-approval) in a new private Windows folder before approval. The cached files cannot start a release.
+
 Read the [operator handoff guide](docs/handoff.md) before using `review-handoff PLAN` or `sign-handoff PLAN SHA256 NEW`. A held plan returns exit code 3 and has no decision fingerprint. Signing requires an interactive Windows console, a separately enrolled certificate and the exact reviewed selection. The resulting files still require a trusted receiver, a qualified site integration and an explicit release decision.
 
 ## Engineering checks
 
 Windows CI runs the desktop interaction harness using a temporary folder. Run it locally after building with `dotnet run --project tools/DesktopChecks -c Release --no-build -- artifacts/screens examples/source.json examples/hold.json`. Portable tests run on Windows and Linux. Hosted CI uses synthetic examples without employee credentials or access to a production target.
 
-Run `./tools/Test-Interop.ps1 -UpdaterRoot ../pcmrp-companion-vm-updater` with the [pinned updater revision](https://github.com/Echo-Scorpion/pcmrp-companion-vm-updater/tree/e3a95fff2e37227a8ef77158c9866a401ec840b7). Windows CI compares the shared source files byte for byte and exercises the two separate compiled tools. The check covers retained and changed services, backup refusal, rollback after a later save, incomplete distribution, refusal of practice credentials by preflight and replay of the original operation.
+Run `./tools/Test-Interop.ps1 -UpdaterRoot ../pcmrp-companion-vm-updater` with the [pinned updater revision](https://github.com/Echo-Scorpion/pcmrp-companion-vm-updater/tree/1eb5baf4bfee8ff34aa74914cd53caf905fd1a50). Windows CI compares the shared source files byte for byte and exercises the two separate compiled tools. The check covers retained and changed services, backup refusal, rollback after a later save, incomplete distribution, refusal of practice credentials by preflight and replay of the original operation.
 
 Read [AGENTS.md](AGENTS.md) and the [protocol](docs/protocol.md) before contributing. The [Apache License 2.0](LICENSE) covers this project. See [NOTICE](NOTICE).
