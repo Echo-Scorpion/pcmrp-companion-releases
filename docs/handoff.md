@@ -1,0 +1,40 @@
+# Operator review and signed handoff
+
+A trial includes both the desktop and the service. A successful trial never issues an order. Complete the [release procedure](https://github.com/Echo-Scorpion/pcmrp-companion/blob/main/docs/open-source/releases.md#trials-and-promotion) and obtain a separate decision for the verified pair, destination, window, recovery owner and stop conditions.
+
+## Assemble the private plan
+
+Prepare all evidence and workstation files before starting the approval clock. Keep the JSON plan, receipts, private configuration and final handoff out of source control. Relative paths resolve from the plan folder. Review every referenced file before opening the plan.
+
+| Plan fields | What the operator verifies |
+| --- | --- |
+| `reviewProfile` | Path to the [private review profile](protocol.md#read-only-local-review) including the retained service archive in `previousService`. |
+| `observations` | Path to the [Windows evidence index](evidence.md). All 16 observations must be recorded. The source, tested and merged commits must agree. |
+| `receipts`, `receiptSha256` | A private directory and an object keyed by the 17 names in [Evidence.Required](../src/Protocol/Approval.cs). Each value is the uppercase SHA-256 of an independently reviewed file named after that check with the extension `.bin`. Each file is 1 byte to 16 MiB. The two native sign-in receipts must be different. |
+| `stable`, `setup`, `setupSha256` | Paths to the final signed stable envelope and the shared workstation setup, plus the reviewed setup hash. Verify the publisher, helpers and enclosed desktop payload separately. |
+| `operatorSha256`, `operatorPurpose` | SHA-256 of the enrolled approval certificate and its single critical purpose OID in the UUID arc `2.25`. Keep this identity separate from the publisher. |
+| `destination`, `recoveryOwner`, `upgradeRoute` | Receiver destination, designated recovery owner and either `reviewed` for a service replacement or `unchanged` for a pinned service. |
+| `windowEndUtc`, `expectedMinutes`, `recoveryMinutes`, `observationMinutes` | Absolute UTC end and positive integer budgets. Allow time to sign, transfer and verify. All work must fit within one hour of approval. |
+| `targetSha256`, `procedureSha256` | Distinct hashes of the receiver's destination file and reviewed procedure descriptor. Obtain these independently of the delivery. |
+
+The evidence index organizes Windows observations by workflow. The 17 machine receipts support the separate connected preflight contract. One workflow can require several receipts. Check their actual contents and keep any missing evidence on hold.
+
+## Inspect before signing
+
+```powershell
+dotnet run --project src/Cli -c Release --no-build -- review-handoff $plan
+```
+
+The review lists holds and returns exit code 3 for incomplete evidence. Exit code 0 means the plan passed local file checks. Review the exact identities, deadline, route, stop conditions and recovery plan with the operator. Only a complete review returns a decision fingerprint. Any change to the input plan or reviewed evidence requires fresh review.
+
+## Sign only after authorization
+
+Use an interactive Windows console and an existing private parent directory writable only by the operator, system and administrators. Select a **new** output folder. Use the exact decision digest from the completed review.
+
+```powershell
+dotnet run --project src/Cli -c Release --no-build -- sign-handoff $plan $digest $newPrivateFolder
+```
+
+Read the confirmation carefully. The signer requires a non-exportable signing-only user RSA key in CNG with at least 3072 bits. No private key is transferred. The console rechecks the inputs after confirmation, copies the exact bytes, signs two linked records and writes the approval last. Treat any interrupted output as incomplete. Keep the original approval clock even if the transfer is delayed.
+
+The resulting folder is a signed order. Deliver it only to the approved receiver using the site's reviewed protected transport. The [distribution supplement](protocol.md#signed-distribution-supplement) binds the final setup, stable envelope, target and procedure to that order. Signing, copying and offline preflight cannot confirm that the VM has accepted responsibility. Require the separate live host acknowledgement before relying on an unattended rollout.

@@ -4,7 +4,7 @@
 
 Companion Releases is a Windows desktop application and a portable command line for reviewing [PCMRP Companion](https://github.com/Echo-Scorpion/pcmrp-companion) releases. It checks a signed desktop and service together, keeps the trial you are testing pinned and lets you rehearse delivery and recovery with disposable files.
 
-**Alpha preview.** The optional public CI check reads GitHub. All package and practice operations use local files. The tools have no live service connector, automatic installer or production approval control. A passing file check, a successful CI job and a practice receipt have different meanings. None grants permission to release.
+**Alpha preview.** The Windows console can review a private plan and, after explicit operator confirmation, sign an order. The desktop interface remains a review and rehearsal tool. The optional public CI check reads GitHub. No command uploads an order, installs an update or starts a deployment.
 
 ![Reviewing an isolated upgrade in Companion Releases](docs/practice.png)
 
@@ -57,10 +57,14 @@ Run `dotnet run --project src/Cli -c Release --no-build -- github` to check publ
 
 Use `--help` for the full command list. Exit 0 indicates command success, 1 indicates rejected input or a processing error, 2 indicates incorrect usage and 3 indicates an evidence review, a held source report, a GitHub hold or an exercise without verified delivery.
 
+## Review a handoff
+
+Read the [operator handoff guide](docs/handoff.md) before using `review-handoff PLAN` or `sign-handoff PLAN SHA256 NEW`. A held plan returns exit code 3 and has no decision fingerprint. Signing requires an interactive Windows console, a separately enrolled certificate and the exact reviewed selection. The resulting files still require a trusted receiver, a qualified site integration and an explicit release decision.
+
 ## Engineering checks
 
 Windows CI runs the desktop interaction harness using a temporary folder. Run it locally after building with `dotnet run --project tools/DesktopChecks -c Release --no-build -- artifacts/screens examples/source.json examples/hold.json`. Portable tests run on Windows and Linux. Hosted CI uses synthetic examples without employee credentials or access to a production target.
 
-Run `./tools/Test-Interop.ps1 -UpdaterRoot ../pcmrp-companion-vm-updater` with a trusted copy of the [pinned updater](https://github.com/Echo-Scorpion/pcmrp-companion-vm-updater/tree/9453ed9d9eec5f89e39f85190907609a5a12388d). Windows CI compares the shared source files byte for byte and exercises the two separate compiled tools. The check covers retained and changed services, backup refusal, rollback after a later save, incomplete distribution, refusal of practice credentials by preflight and replay of the original operation.
+Run `./tools/Test-Interop.ps1 -UpdaterRoot ../pcmrp-companion-vm-updater` with the [pinned updater revision](https://github.com/Echo-Scorpion/pcmrp-companion-vm-updater/tree/e3a95fff2e37227a8ef77158c9866a401ec840b7). Windows CI compares the shared source files byte for byte and exercises the two separate compiled tools. The check covers retained and changed services, backup refusal, rollback after a later save, incomplete distribution, refusal of practice credentials by preflight and replay of the original operation.
 
 Read [AGENTS.md](AGENTS.md) and the [protocol](docs/protocol.md) before contributing. The [Apache License 2.0](LICENSE) covers this project. See [NOTICE](NOTICE).

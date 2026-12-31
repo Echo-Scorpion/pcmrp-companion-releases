@@ -3,9 +3,11 @@ using Companion.Protocol;
 using Companion.Releases;
 
 const string help = """
-    Companion Releases - local review only
+    Companion Releases - local review and operator handoff
       inspect PROFILE                 verify a trusted local review profile
       evidence PROFILE INDEX          match local evidence to the signed pair
+      review-handoff PLAN             verify the full release and list any open requirements
+      sign-handoff PLAN SHA256 NEW    sign the reviewed selection into a new private folder on Windows
       github                          read only the public Companion checks on main
       source REPORT                   read a fictional Cloud readiness report
       scan WATCH_PROFILE CACHE        use lightweight checks for unchanged staged files
@@ -18,7 +20,7 @@ const string help = """
       prepare NEW_FOLDER unchanged    prepare a desktop-only exercise
       practice PARENT SCENARIO        run an isolated exercise and retain a receipt
     Scenarios: Desktop, Service, Login, Backup, Setup, Workstation, Disconnect
-    This tool cannot install or authorize a production release.
+    Only sign-handoff can issue a signed order. No command uploads, installs or starts a deployment.
     """;
 
 try
@@ -36,6 +38,16 @@ try
         case ["evidence", var review, var index]:
             output = Qualification.Read(ReviewInput.InspectProfile(review), index);
             code = 3; // Local evidence review never releases a production hold.
+            break;
+        case ["review-handoff", var spec]:
+            var handoff = Handoff.Review(spec);
+            output = handoff;
+            if (handoff.Holds.Length != 0) code = 3;
+            break;
+        case ["sign-handoff", var plan, var expectedDigest, var destination]:
+            if (!OperatingSystem.IsWindows() || Console.IsInputRedirected || Console.IsOutputRedirected)
+                throw new InvalidDataException("Use an interactive Windows operator console.");
+            output = Handoff.SignReviewed(plan, expectedDigest, destination);
             break;
         case ["github"]:
             var snapshot = await GitHubChecks.FetchAsync();
