@@ -47,7 +47,7 @@ public static class Handoff
         return path;
     }
 
-    private static PlanData Inspect(string file, DateTimeOffset now)
+    private static PlanData Inspect(string file, DateTimeOffset now, TimeProvider? clock = null)
     {
         var raw = Artifacts.Read(file);
         var p = Wire.Read<HandoffPlan>(raw);
@@ -81,11 +81,13 @@ public static class Handoff
         // Matching counts or locks are not proof that the updater accepts a service replacement.
         if (selection.Comparison == null || p.UpgradeRoute != (selection.ServiceChanged ? "reviewed" : "unchanged"))
             holds.Add("Review the service replacement and recovery route against the retained archive.");
-        if (p.WindowEndUtc.Offset != TimeSpan.Zero || p.WindowEndUtc <= now
-            || p.WindowEndUtc - now > TimeSpan.FromHours(1)
-            || p.RecoveryMinutes is < 1 or > 59 || p.ObservationMinutes is < 1 or > 59
-            || p.ExpectedMinutes is < 1 or > 59 || p.WindowEndUtc - now <=
-                TimeSpan.FromMinutes(p.RecoveryMinutes + p.ObservationMinutes + p.ExpectedMinutes))
+        bool EnoughTime(DateTimeOffset at) => at >= now && p.WindowEndUtc.Offset == TimeSpan.Zero
+            && p.WindowEndUtc > at && p.WindowEndUtc - at <= TimeSpan.FromHours(1)
+            && p.RecoveryMinutes is >= 1 and <= 59 && p.ObservationMinutes is >= 1 and <= 59
+            && p.ExpectedMinutes is >= 1 and <= 59 && p.WindowEndUtc - at >
+                TimeSpan.FromMinutes(p.RecoveryMinutes + p.ObservationMinutes + p.ExpectedMinutes);
+        var windowValid = EnoughTime(now);
+        if (!windowValid)
             holds.Add("Approve a current window with enough time for deployment, recovery and observation.");
         var after = selection.Candidate;
         foreach (var name in Evidence.Required)
@@ -116,6 +118,8 @@ public static class Handoff
             qualifications = Wire.Digest(original), evidence = Wire.Digest(evidence), stableHash, setupHash }));
         Wire.Require(Artifacts.Read(file).SequenceEqual(raw) && Artifacts.Read(profilePath).SequenceEqual(profileBytes)
             && Artifacts.Read(localEvidence).SequenceEqual(original), "Inputs changed during review.");
+        if (windowValid && !EnoughTime((clock ?? TimeProvider.System).GetUtcNow()))
+            holds.Add("The clock or available window changed during review.");
         var report = new HandoffReview(selection.StableVersion, selection.Version, observations.SourceRevision,
             p.Destination, p.RecoveryOwner, p.UpgradeRoute, p.WindowEndUtc,
             p.RecoveryMinutes, p.ObservationMinutes, p.ExpectedMinutes,
@@ -130,7 +134,9 @@ public static class Handoff
     private static bool Label(string value) => value.Length is > 0 and <= 80 && value == value.Trim()
         && !value.Any(char.IsControl);
 
-    public static HandoffReview Review(string file) => Inspect(file, DateTimeOffset.UtcNow).Report;
+    public static HandoffReview Review(string file) => Review(file, TimeProvider.System);
+
+    internal static HandoffReview Review(string file, TimeProvider time) => Inspect(file, time.GetUtcNow(), time).Report;
 
     [SupportedOSPlatform("windows")]
     public static SealedHandoff SignReviewed(string plan, string expected, string output)
@@ -151,6 +157,8 @@ public static class Handoff
         Console.WriteLine("To sign this order type " + confirmation);
         Wire.Require(Console.ReadLine() == confirmation, "Order cancelled.");
         var now = DateTimeOffset.UtcNow;
+        using var held = new ApprovalInputs();
+        held.Lock(plan);
         data = Inspect(plan, now);
         RequireDecision(data, expected);
         PrivateWindowsRoot(Path.GetDirectoryName(final)!);
@@ -185,6 +193,8 @@ public static class Handoff
     internal static SealedHandoff Seal(string plan, string expected, string output, X509Certificate2 cert)
     {
         var now = DateTimeOffset.UtcNow;
+        using var held = new ApprovalInputs();
+        held.Lock(plan);
         return SealVerified(Inspect(plan, now), expected, output, cert, now);
     }
 
@@ -225,13 +235,18 @@ public static class Handoff
             stream.Write(bytes);
             stream.Flush(true);
         }
-        Copy(profile.Baseline, "baseline.json", 65536, approval.BaselineSha256);
-        Copy(profile.Candidate, "candidate.json", 65536, approval.CandidateSha256);
-        Copy(profile.Artifacts.Installer, "installer.bin", Release.InstallerLimit, report.InstallerSha256);
-        Copy(profile.Artifacts.Executable, "desktop.bin", Release.InstallerLimit, report.NewDesktopSha256);
-        Copy(profile.Artifacts.Backend, "service.zip", 4L << 30, report.ServiceSha256);
-        Copy(p.Stable, "stable.json", 65536, report.StableSha256);
-        Copy(p.Setup, "setup.bin", DeliverySeal.SetupLimit, report.SetupSha256);
+        foreach (var (leaf, source, limit) in PayloadCache.Sources(profile, p.Stable, p.Setup))
+            Copy(source, leaf, limit, leaf switch
+            {
+                "baseline.json" => approval.BaselineSha256,
+                "candidate.json" => approval.CandidateSha256,
+                "installer.bin" => report.InstallerSha256,
+                "desktop.bin" => report.NewDesktopSha256,
+                "service.zip" => report.ServiceSha256,
+                "stable.json" => report.StableSha256,
+                "setup.bin" => report.SetupSha256,
+                _ => throw new InvalidDataException("Payload has no digest.")
+            });
         foreach (var name in Evidence.Required)
             Copy(Path.Combine(proofs, name + ".bin"), Path.Combine("receipts", name + ".bin"),
                 16L << 20, p.ReceiptSha256[name]);

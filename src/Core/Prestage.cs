@@ -47,13 +47,8 @@ public static class Prestage
             file.CopyTo(dest);
             dest.Flush(true);
         }
-        Copy(inputs.Candidate, "candidate.json", 65536);
-        Copy(inputs.Baseline, "baseline.json", 65536);
-        Copy(PathFor(p.Stable), "stable.json", 65536);
-        Copy(inputs.Artifacts.Installer, "installer.bin", Release.InstallerLimit);
-        Copy(inputs.Artifacts.Executable, "desktop.bin", Release.InstallerLimit);
-        Copy(inputs.Artifacts.Backend, "service.zip", 4L << 30);
-        Copy(PathFor(p.Setup), "setup.bin", DeliverySeal.SetupLimit);
+        foreach (var (name, source, limit) in PayloadCache.Sources(inputs, PathFor(p.Stable), PathFor(p.Setup)))
+            Copy(source, name, limit);
         var verified = PayloadCache.Verify(work, inputs.PublisherSha256, inputs.ReviewedManifestSha256,
             inspection.StableRecordSha256, inspection.CandidateRecordSha256, Wire.Digest(signedStable), p.SetupSha256);
         Wire.Require(Artifacts.Read(plan).SequenceEqual(bytes) && Artifacts.Read(profile).SequenceEqual(sourceProfile),

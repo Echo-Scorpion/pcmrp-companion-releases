@@ -58,6 +58,43 @@ public sealed class HandoffTests : IDisposable
         delivery = Path.Combine(root, "handoff");
     }
 
+    private sealed class ReadingClock(DateTimeOffset start, DateTimeOffset finish) : TimeProvider
+    {
+        private int calls;
+        public override DateTimeOffset GetUtcNow() => ++calls == 1 ? start : finish;
+    }
+
+    [Theory]
+    [InlineData(-56, false)]
+    [InlineData(-36, true)]
+    [InlineData(-35, false)]
+    [InlineData(-1, false)]
+    public void ReviewRechecksWindowAfterReadingArtifacts(int endOffset, bool permitted)
+    {
+        var clock = new ReadingClock(input.WindowEndUtc.AddMinutes(-55), input.WindowEndUtc.AddMinutes(endOffset));
+        var review = Handoff.Review(plan, clock);
+        Assert.Equal(permitted, review.DecisionSha256 != null);
+        Assert.Equal(permitted, review.Holds.Length == 0);
+        Assert.False(review.OrderIssued);
+    }
+
+    [Fact]
+    public void SigningHoldsAllReviewedInputsUntilRelease()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var p = ReviewInput.Load(profile);
+        string[] files = [plan, profile, index, proof.Observations[0].File, p.PreviousService!.Archive,
+            p.Artifacts.Backend, input.Stable, input.Setup, Path.Combine(proofs, "oldNativeSignIn.bin")];
+        using (var held = new ApprovalInputs())
+        {
+            held.Lock(plan);
+            Assert.Empty(Handoff.Review(plan).Holds);
+            foreach (var path in files)
+                Assert.Throws<IOException>(() => File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite).Dispose());
+        }
+        foreach (var path in files) File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite).Dispose();
+    }
+
     [Fact]
     public void PlanThenExplicitSignatureProducesAReceiverCompatibleSelection()
     {

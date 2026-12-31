@@ -25,7 +25,7 @@ The evidence index organizes Windows observations by workflow. The 17 machine re
 dotnet run --project src/Cli -c Release --no-build -- review-handoff $plan
 ```
 
-The review lists holds and returns exit code 3 for incomplete evidence. Exit code 0 means the plan passed local file checks. Review the exact identities, deadline, route, stop conditions and recovery plan with the operator. Only a complete review returns a decision fingerprint. Any change to the input plan or reviewed evidence requires fresh review.
+The review lists holds and returns exit code 3 for incomplete evidence. Exit code 0 means the plan passed local file checks. Review the exact identities, deadline, route, stop conditions and recovery plan with the operator. The console checks the remaining budget again after reading the files and withholds the decision fingerprint if the clock moves backwards or the remaining time is insufficient. Only a complete review returns a decision fingerprint. Any change to the input plan or reviewed evidence requires fresh review.
 
 ## Sign only after authorization
 
@@ -35,6 +35,6 @@ Use an interactive Windows console and an existing private parent directory writ
 dotnet run --project src/Cli -c Release --no-build -- sign-handoff $plan $digest $newPrivateFolder
 ```
 
-Read the confirmation carefully. The signer requires a non-exportable signing-only user RSA key in CNG with at least 3072 bits. No private key is transferred. The console rechecks the inputs after confirmation, copies the exact bytes, signs two linked records and writes the approval last. Treat any interrupted output as incomplete. Keep the original approval clock even if the transfer is delayed.
+Read the confirmation carefully. The signer requires a non-exportable signing-only user RSA key in CNG with at least 3072 bits. No private key is transferred. After confirmation the console takes Windows read handles on the plan, profile, observations, attachments, receipt files and selected payloads, including the retained service archive. It rechecks the inputs, copies the exact bytes, signs two linked records and writes the approval last, then releases the handles. Treat any interrupted output as incomplete. Keep the original approval clock even if the transfer is delayed.
 
 The resulting folder is a signed order. Deliver it only to the approved receiver using the site's reviewed protected transport. The [distribution supplement](protocol.md#signed-distribution-supplement) binds the final setup, stable envelope, target and procedure to that order. Signing, copying and offline preflight cannot confirm that the VM has accepted responsibility. Require the separate live host acknowledgement before relying on an unattended rollout.
