@@ -5,10 +5,14 @@ using Companion.Releases;
 const string help = """
     Companion Releases - local review only
       inspect PROFILE                 verify a trusted local review profile
+      evidence PROFILE INDEX          match local evidence to the signed pair
+      github                          read only the public Companion checks on main
       source REPORT                   read a fictional Cloud readiness report
+      scan WATCH_PROFILE CACHE        use lightweight checks for unchanged staged files
       refresh WATCH_PROFILE CACHE     stage the latest eligible local candidate
       pin WATCH_PROFILE CACHE DIGEST   pin the selected waiting record
       unpin WATCH_PROFILE CACHE DIGEST release the selected pin
+      staged WATCH_PROFILE CACHE      verify selected cache and compare a prior archive
       queue WATCH_PROFILE CACHE       show the local queue
       prepare NEW_FOLDER              prepare an isolated service upgrade exercise
       prepare NEW_FOLDER unchanged    prepare a desktop-only exercise
@@ -27,7 +31,16 @@ try
             Console.WriteLine(help);
             return 0;
         case ["inspect", var profile]:
-            output = ReviewInput.Load(profile).Inspect();
+            output = ReviewInput.InspectProfile(profile);
+            break;
+        case ["evidence", var review, var index]:
+            output = Qualification.Read(ReviewInput.InspectProfile(review), index);
+            code = 3; // Local evidence review never releases a production hold.
+            break;
+        case ["github"]:
+            var snapshot = await GitHubChecks.FetchAsync();
+            output = snapshot;
+            if (!snapshot.BothWorkflowsPassed) code = 3;
             break;
         case ["source", var file]:
             var report = SourceReport.Parse(Artifacts.Read(file));
@@ -49,9 +62,15 @@ try
             output = exercise;
             if (exercise.Receipt.Status != "Verified") code = 3;
             break;
-        case [var operation, var watch, var cache] when operation is "refresh" or "queue":
+        case [var operation, var watch, var cache] when operation is "refresh" or "queue" or "scan" or "staged":
             var inbox = new TrialInbox(WatchProfile.Load(watch), cache);
-            output = operation == "refresh" ? inbox.Refresh() : inbox.Read();
+            output = operation switch
+            {
+                "scan" => inbox.Scan(),
+                "refresh" => inbox.Refresh(),
+                "staged" => inbox.InspectCurrent(inbox.Read()),
+                _ => inbox.Read()
+            };
             break;
         case [var change, var selectedWatch, var selectedCache, var digest] when change is "pin" or "unpin":
             var box = new TrialInbox(WatchProfile.Load(selectedWatch), selectedCache);

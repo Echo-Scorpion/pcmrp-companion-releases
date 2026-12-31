@@ -20,3 +20,4 @@ local/
 private/
 *.local.*
 .DS_Store
+.interop/

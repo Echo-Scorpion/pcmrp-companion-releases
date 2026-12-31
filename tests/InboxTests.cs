@@ -112,5 +112,50 @@ public sealed class InboxTests : IDisposable
         Assert.Equal(pinned.Pinned!.RecordSha256, inbox.InspectCurrent(pinned).CandidateRecordSha256);
     }
 
+    [Fact]
+    public void RetainedReviewInputsCanBeStagedWithoutRenamingThem()
+    {
+        var (profile, cache) = Fixture();
+        var stable = Release.Read(Artifacts.Read(profile.Baseline), profile.PublisherSha256, "stable");
+        var old = Path.Combine(root, "demo", "target", "service.zip");
+        var input = new ArtifactPaths("local/setup.exe", "local/application.exe", "local/backend.zip");
+        Directory.CreateDirectory(Path.Combine(root, "local"));
+        File.Move(Path.Combine(profile.Inbox, "installer.bin"), Path.Combine(root, input.Installer));
+        File.Move(Path.Combine(profile.Inbox, "desktop.bin"), Path.Combine(root, input.Executable));
+        File.Move(Path.Combine(profile.Inbox, "service.zip"), Path.Combine(root, input.Backend));
+        var path = Path.Combine(root, "watch.local.json");
+        var record = new
+        {
+            profile.Inbox, profile.Baseline, profile.PublisherSha256, profile.ReviewedManifests,
+            sourceFiles = input, previousService = new PreviousService(old, stable.BackendManifestSha256)
+        };
+        File.WriteAllBytes(path, Wire.Write(record));
+        var ready = WatchProfile.Load(path);
+        var inbox = new TrialInbox(ready, cache);
+        var received = inbox.Refresh();
+        Assert.Equal(1, inbox.InspectCurrent(received).Comparison!.Replaced);
+        Assert.True(File.Exists(Path.Combine(root, input.Installer)));
+        var overlapping = ready with { SourceFiles = input with { Installer = Path.Combine(cache, "input.exe") } };
+        Assert.Throws<InvalidDataException>(() => new TrialInbox(overlapping, cache));
+    }
+
+    [Fact]
+    public void FileTouchTriggersOnlyOneExpensiveRecheck()
+    {
+        var (profile, cache) = Fixture();
+        var box = new TrialInbox(profile, cache);
+        var entry = box.Refresh().Waiting!;
+        var folder = Path.Combine(cache, entry.RecordSha256);
+        var file = Path.Combine(folder, "service.zip");
+        var marker = Directory.GetFiles(folder, ".releases-owned*").Single();
+        var before = File.ReadAllBytes(marker);
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-20));
+        box.Scan();
+        var after = File.ReadAllBytes(marker);
+        Assert.False(after.SequenceEqual(before));
+        box.Scan();
+        Assert.Equal(after, File.ReadAllBytes(marker));
+    }
+
     public void Dispose() => Directory.Delete(root, true);
 }

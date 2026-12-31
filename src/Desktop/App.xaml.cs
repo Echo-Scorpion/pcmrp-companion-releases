@@ -10,6 +10,7 @@ public partial class App : Application
         var window = new MainWindow();
         window.Show();
         if (e.Args is ["--review", var path]) _ = window.OpenReviewAsync(path);
+        if (e.Args is ["--review", var profile, "--evidence", var ledger]) _ = window.OpenReviewAsync(profile, ledger);
         if (e.Args is ["--practice"]) window.ShowPractice();
     }
 }

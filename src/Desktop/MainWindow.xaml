@@ -43,7 +43,7 @@
       </Grid.ColumnDefinitions>
       <Border Background="{StaticResource Wash}" BorderBrush="{StaticResource Rule}" BorderThickness="0,0,1,0" Padding="13,22,13,18">
         <DockPanel LastChildFill="False">
-          <StackPanel DockPanel.Dock="Bottom" Margin="10,0,5,0">
+          <StackPanel x:Name="SideNote" DockPanel.Dock="Bottom" Margin="10,0,5,0">
             <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,7">LOCAL ONLY</TextBlock>
             <TextBlock Style="{StaticResource Small}" LineHeight="18">Practice uses disposable files. No sign-in or live deployment.</TextBlock>
           </StackPanel>
@@ -53,6 +53,12 @@
               <StackPanel Orientation="Horizontal">
                 <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8B7;" Width="26" VerticalAlignment="Center"/>
                 <TextBlock>Package review</TextBlock>
+              </StackPanel>
+            </Button>
+            <Button x:Name="QualificationTab" Style="{StaticResource Side}" Click="ShowQualification">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE9D5;" Width="26" VerticalAlignment="Center"/>
+                <TextBlock>Windows checks</TextBlock>
               </StackPanel>
             </Button>
             <Button x:Name="InboxTab" Style="{StaticResource Side}" Click="ShowInbox">

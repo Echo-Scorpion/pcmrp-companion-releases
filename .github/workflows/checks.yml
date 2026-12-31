@@ -43,9 +43,32 @@ jobs:
         run: |
           $report = [xml](Get-Content -LiteralPath tests/TestResults/checks.trx -Raw)
           if ([int]$report.TestRun.ResultSummary.Counters.passed -lt 1) { throw 'No tests ran' }
-
       - name: Exercise the Windows interface with isolated files
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           dotnet run --project tools/DesktopChecks -c Release --no-build -- "$env:RUNNER_TEMP/screens" examples/source.json examples/hold.json
+      - name: Check out the reviewed updater
+        if: runner.os == 'Windows'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Echo-Scorpion/pcmrp-companion-vm-updater
+          ref: 470e9c26ac32a2f0d8c5cadf0b8c495315afb6f1
+          path: .interop/updater
+          persist-credentials: false
+      - name: Verify the desktop and the updater together
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Push-Location -LiteralPath .interop/updater
+          try {
+            dotnet restore Companion.slnx --locked-mode
+            if ($LASTEXITCODE) { throw 'Updater restore failed' }
+            dotnet build Companion.slnx --no-restore -c Release
+            if ($LASTEXITCODE) { throw 'Updater build failed' }
+          } finally { Pop-Location }
+          $cases = @(./tools/Test-Interop.ps1 -UpdaterRoot .interop/updater -SkipBuild)
+          if ($cases.Count -ne 6) { throw 'Missing interoperability results' }
+          $cases | Format-Table
+          # The expected final partial rehearsal exits 3. All six command codes are checked inside the script.
+          exit 0

@@ -3,7 +3,8 @@ using System.Text;
 
 namespace Companion.Releases;
 
-public sealed record WatchProfile(string Inbox, string Baseline, string PublisherSha256, string[] ReviewedManifests)
+public sealed record WatchProfile(string Inbox, string Baseline, string PublisherSha256, string[] ReviewedManifests,
+    PreviousService? PreviousService = null, ArtifactPaths? SourceFiles = null)
 {
     public static WatchProfile Load(string path) => Parse(path, Artifacts.Read(path));
 
@@ -11,10 +12,14 @@ public sealed record WatchProfile(string Inbox, string Baseline, string Publishe
     {
         var profile = Wire.Read<WatchProfile>(record);
         var parent = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        string Resolve(string path) => Path.GetFullPath(path, parent);
         return profile with
         {
             Inbox = Path.GetFullPath(profile.Inbox, parent),
-            Baseline = Path.GetFullPath(profile.Baseline, parent)
+            Baseline = Resolve(profile.Baseline),
+            PreviousService = profile.PreviousService is { } old ? old with { Archive = Resolve(old.Archive) } : null,
+            SourceFiles = profile.SourceFiles is { } input
+                ? new ArtifactPaths(Resolve(input.Installer), Resolve(input.Executable), Resolve(input.Backend)) : null
         };
     }
 }
@@ -42,9 +47,29 @@ public sealed class TrialInbox
             && !Under(this.profile.Baseline, this.cache), "Choose a dedicated cache outside the input folders.");
         foreach (var dir in new[] { this.cache, profile.Inbox, Path.GetDirectoryName(Path.GetFullPath(profile.Baseline))! })
             Practice.RequireLocal(dir);
+        var inputs = Files.Select(Source).ToList();
+        if (profile.PreviousService is { } prior)
+        {
+            inputs.Add(prior.Archive);
+            Wire.Require(Wire.Hash(prior.ReviewedManifestSha256), "Invalid prior manifest selection.");
+        }
+        foreach (var file in inputs)
+        {
+            var full = Path.GetFullPath(file);
+            Practice.RequireLocal(Path.GetDirectoryName(full) ?? throw new InvalidDataException("Choose a local file."));
+            Wire.Require(!Under(full, this.cache), "Keep the staged cache separate from all review inputs.");
+        }
         Wire.Require(Wire.Hash(profile.PublisherSha256) && profile.ReviewedManifests.All(Wire.Hash),
             "Invalid publisher or reviewed manifest selection.");
     }
+
+    private string Source(string name) => (profile.SourceFiles, name) switch
+    {
+        ({ } names, "installer.bin") => names.Installer,
+        ({ } names, "desktop.bin") => names.Executable,
+        ({ } names, "service.zip") => names.Backend,
+        _ => Path.Combine(profile.Inbox, name)
+    };
 
     private static bool Under(string path, string root)
     {
@@ -53,18 +78,63 @@ public sealed class TrialInbox
             !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
 
+    private sealed record FileStamp(long Length, long LastWritten);
+    private sealed record Ownership(string Owner, string RecordSha256, FileStamp[] Files);
+
+    private static FileStamp[] Stamps(string folder)
+    {
+        var stamps = new List<FileStamp>();
+        foreach (var name in Files)
+        {
+            using var file = Artifacts.Open(Path.Combine(folder, name), 4L << 30);
+            stamps.Add(new FileStamp(file.Length, File.GetLastWriteTimeUtc(file.Name).Ticks));
+        }
+        return stamps.ToArray();
+    }
+
     private void Own(string folder, Update item)
     {
         using var file = new FileStream(Path.Combine(folder, Marker), FileMode.CreateNew, FileAccess.Write);
-        file.Write(Encoding.UTF8.GetBytes(owner + "-" + item.RecordSha256));
+        file.Write(Wire.Write(new Ownership(owner, item.RecordSha256, Stamps(folder))));
         file.Flush(true);
     }
 
-    private void RequireOwned(string folder, Update item)
+    private FileStamp[] RequireOwned(string folder, Update item)
     {
-        var file = Path.Combine(folder, Marker);
-        Wire.Require(File.Exists(file) && Encoding.UTF8.GetString(Artifacts.Read(file, 256)) == owner + "-" + item.RecordSha256,
+        var path = Path.Combine(folder, Marker);
+        var bytes = Artifacts.Read(path, 2048);
+        // First previews stored only the owner and digest. Such folders always receive a full check.
+        if (Encoding.UTF8.GetString(bytes) == owner + "-" + item.RecordSha256) return [];
+        var marker = Wire.Read<Ownership>(bytes);
+        Wire.Require(marker.Owner == owner && marker.RecordSha256 == item.RecordSha256,
             "Unrecognized cache entry. Keep the files and select a new cache.");
+        return marker.Files;
+    }
+
+    // A quiet poll can report that a folder was scanned. Only a full check establishes byte identity.
+    private void CheckCached(Update item, Release baseline, bool scanOnly)
+    {
+        if (!scanOnly)
+        {
+            _ = Staged(item, baseline);
+            return;
+        }
+        var folder = Path.Combine(cache, item.RecordSha256);
+        var saved = RequireOwned(folder, item);
+        var candidate = Candidate(folder, baseline);
+        Wire.Require(candidate.Item == item, "The staged record differs from the current selection.");
+        var seen = Stamps(folder);
+        if (saved.SequenceEqual(seen)) return;
+        _ = Inspect(item, folder, baseline);
+        Wire.Require(seen.SequenceEqual(Stamps(folder)), "The cached files changed while verifying them.");
+        _ = RequireOwned(folder, item);
+        var temp = Path.Combine(folder, ".stamp-" + Guid.NewGuid().ToString("N"));
+        using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+        {
+            file.Write(Wire.Write(new Ownership(owner, item.RecordSha256, seen)));
+            file.Flush(true);
+        }
+        File.Move(temp, Path.Combine(folder, Marker), true);
     }
 
     private FileStream Acquire()
@@ -123,22 +193,22 @@ public sealed class TrialInbox
         File.Move(tmp, Index, true);
     }
 
-    private Inspection Inspect(Update item, string folder, Release stable)
+    private Inspection Inspect(Update item, string folder, Release stable, bool compare = false)
     {
         var selected = Candidate(folder, stable);
         Wire.Require(selected.Item == item, "Staged record no longer matches its selection.");
         var a = new ArtifactPaths(Path.Combine(folder, Files[1]), Path.Combine(folder, Files[2]), Path.Combine(folder, Files[3]));
         var inspection = new ReviewInput(Path.Combine(folder, Files[0]), profile.Baseline, a,
-            profile.PublisherSha256, selected.Trial.BackendManifestSha256).Inspect();
+            profile.PublisherSha256, selected.Trial.BackendManifestSha256, compare ? profile.PreviousService : null).Inspect();
         Wire.Require(inspection.CandidateRecordSha256 == item.RecordSha256, "Staged candidate changed.");
         return inspection;
     }
 
-    private Inspection Staged(Update item, Release stable)
+    private Inspection Staged(Update item, Release stable, bool compare = false)
     {
         var folder = Path.Combine(cache, item.RecordSha256);
         RequireOwned(folder, item);
-        return Inspect(item, folder, stable);
+        return Inspect(item, folder, stable, compare);
     }
 
     private TrialQueue Expected(TrialQueue expected, string baseline)
@@ -154,7 +224,7 @@ public sealed class TrialInbox
         var baseline = CurrentBaseline();
         var queue = Expected(expected, baseline.Id);
         var item = queue.Pinned ?? queue.Waiting ?? throw new InvalidOperationException("No staged trial.");
-        var info = Staged(item, baseline.Baseline);
+        var info = Staged(item, baseline.Baseline, compare: true);
         Wire.Require(info.StableRecordSha256 == baseline.Id, "Baseline changed during inspection.");
         return info;
     }
@@ -165,31 +235,34 @@ public sealed class TrialInbox
         var baseline = CurrentBaseline();
         var old = Expected(expected, baseline.Id);
         var next = pinned ? old.PinWaiting() : old.Unpin();
-        if (next.Pinned is { } item)
+        if ((next.Pinned ?? next.Waiting) is { } item)
             _ = Staged(item, baseline.Baseline);
         Commit(next, baseline.Id);
         RetireIfReplaced(old.Pinned, next, baseline.Baseline);
         return next;
     }
 
-    public TrialQueue Refresh(CancellationToken cancel = default)
+    public TrialQueue Refresh(CancellationToken cancel = default) => UpdateQueue(false, cancel);
+    public TrialQueue Scan(CancellationToken cancel = default) => UpdateQueue(true, cancel);
+
+    private TrialQueue UpdateQueue(bool scanOnly, CancellationToken cancel)
     {
         using var gate = Acquire();
         var baseline = CurrentBaseline();
         var old = Read(baseline.Id);
-        var paths = Files.Select(file => Path.Combine(profile.Inbox, file));
+        cancel.ThrowIfCancellationRequested();
+        if (old.Pinned != null) CheckCached(old.Pinned, baseline.Baseline, scanOnly);
+        var paths = Files.Select(Source);
         if (paths.Any(path => !File.Exists(path)))
+        {
+            if (old.Waiting != null) CheckCached(old.Waiting, baseline.Baseline, scanOnly);
             throw new InboxPendingException("Waiting for the complete local transfer. The previous queue is unchanged.");
+        }
         var incoming = Candidate(profile.Inbox, baseline.Baseline);
         var next = old.Offer(incoming.Item);
         if (next == old)
         {
-            foreach (var queued in new[] { old.Pinned, old.Waiting })
-            {
-                if (queued == null) continue;
-                cancel.ThrowIfCancellationRequested();
-                _ = Staged(queued, baseline.Baseline);
-            }
+            if (old.Waiting != null) CheckCached(old.Waiting, baseline.Baseline, scanOnly);
             Wire.Require(CurrentBaseline().Id == baseline.Id, "Baseline changed during inspection.");
             return old;
         }
@@ -203,7 +276,7 @@ public sealed class TrialInbox
                 foreach (var file in Files)
                 {
                     var limit = file switch { "candidate.json" => 65536L, "service.zip" => 4L << 30, _ => Release.InstallerLimit };
-                    using var input = Artifacts.Open(Path.Combine(profile.Inbox, file), limit);
+                    using var input = Artifacts.Open(Source(file), limit);
                     using var output = new FileStream(Path.Combine(tmp, file), FileMode.CreateNew, FileAccess.Write);
                     int count;
                     while ((count = input.Read(buffer)) > 0)

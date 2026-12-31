@@ -9,6 +9,8 @@ namespace Companion.Desktop;
 
 public partial class MainWindow
 {
+    private bool scanned;
+
     private void ShowInbox(object sender, RoutedEventArgs e) => Inbox();
 
     private TrialInbox Box()
@@ -24,10 +26,12 @@ public partial class MainWindow
     {
         if (!stagedReview) return;
         stagedReview = false;
+        ResetEvidence();
         inspection = null;
         lastProfile = null;
         packageError = reason;
         if (page == ReviewTab) Review();
+        else if (page == QualificationTab) QualificationPage();
     }
 
     public Task SelectWatchAsync(string profile) => DoAsync("Opening the selected local profile...", async () =>
@@ -63,18 +67,19 @@ public partial class MainWindow
         if (page == InboxTab) Inbox();
     }
 
-    private async Task CheckTransfer()
+    private async Task CheckTransfer(bool scanOnly = false)
     {
         var current = activeWatch;
         var identity = watchDigest;
         try
         {
-            var received = await Task.Run(() => Box().Refresh(shutdown.Token));
+            var received = await Task.Run(() => scanOnly ? Box().Scan(shutdown.Token) : Box().Refresh(shutdown.Token));
             if (shutdown.IsCancellationRequested || current != activeWatch || identity != watchDigest) return;
             if ((received.Pinned ?? received.Waiting) != (queue.Pinned ?? queue.Waiting))
                 ForgetStagedReview("Selection changed. Review the new staged pair.");
             queue = received;
             ShowMonitoringError(null);
+            scanned = scanOnly;
             checkedAt = DateTimeOffset.Now;
         }
         catch (InboxPendingException pending)
@@ -86,7 +91,9 @@ public partial class MainWindow
         if (page == InboxTab) Inbox();
     }
 
-    private Task RefreshAsync() => DoAsync("Checking the local candidate folder...", CheckTransfer, WatchFailed);
+    private Task RefreshAsync(bool scanOnly = false) =>
+        DoAsync(scanOnly ? "Scanning local inbox..." : "Verifying the local files...",
+            () => CheckTransfer(scanOnly), WatchFailed);
 
     private Task PinAsync() => DoAsync("Verifying the selected trial...", async () =>
     {
@@ -110,7 +117,7 @@ public partial class MainWindow
         Group("Local queue");
         Row("Pinned for review", queue.Pinned?.Version ?? "No pin");
         Row("Waiting", queue.Waiting?.Version ?? "Nothing waiting");
-        Row("Last good check", checkedAt?.ToString("g") ?? "No completed check");
+        Row(scanned ? "Inbox scanned" : "Files verified", checkedAt?.ToString("g") ?? "No completed check");
         Row("Installation", "Download only. Setup will not run here.", "Blue");
         if (inboxError != null)
             Notice(retry ? "Transfer pending" : "Monitoring paused", inboxError, retry ? "Amber" : "Alert");
@@ -118,13 +125,19 @@ public partial class MainWindow
         {
             Notice("Choose a private watch profile",
                 "Select an approved inbox, signed baseline, publisher fingerprint and independently reviewed service manifests. Nothing is checked until you choose a profile.");
-            Actions(browse);
+            var local = Path.Combine(AppContext.BaseDirectory, "watch.local.json");
+            if (File.Exists(local))
+            {
+                Notice("Saved local profile", "Staging copies the complete signed pair to a private cache. Large installers can require a gigabyte or more. It will not start setup.");
+                Actions(ActionButton("Stage saved pair", async () => await SelectWatchAsync(local), true), browse);
+            }
+            else Actions(browse);
             return;
         }
         if (inboxError == null || retry)
         {
             Notice("How the inbox works",
-                "The source is checked again after transfer. The queue keeps one pin and one waiting release. Monitoring stops when this app closes.");
+                "Automatic scans check the signed record and file metadata. Check now verifies all staged bytes. The queue keeps one pin and one waiting release. Monitoring stops when this app closes.");
             var auto = new CheckBox { Content = "Check every two minutes while the app is open", IsChecked = poll.IsEnabled };
             auto.Click += (_, _) =>
             {
@@ -145,6 +158,10 @@ public partial class MainWindow
                     var seen = queue;
                     var result = await Task.Run(() => Box().InspectCurrent(seen));
                     stagedReview = true;
+                    ResetEvidence();
+                    var proof = Path.Combine(AppContext.BaseDirectory, "evidence.local.json");
+                    var saved = Path.Combine(AppContext.BaseDirectory, "watch.local.json");
+                    if (activeWatch == saved && File.Exists(proof)) await ReadEvidence(result, proof);
                     inspection = result;
                     packageError = null;
                     lastProfile = null;

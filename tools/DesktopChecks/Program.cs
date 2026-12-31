@@ -40,7 +40,16 @@ internal static class Program
 
     private static async Task Check(string work, string[] args)
     {
-        var window = new MainWindow(work);
+        int calls = 0;
+        Task<SourceSnapshot> Fetch(CancellationToken _)
+        {
+            if (++calls > 1) throw new IOException("Fictional offline case");
+            string revision = new('b', 40);
+            return Task.FromResult(new SourceSnapshot(revision, DateTimeOffset.UtcNow,
+                new HostedWorkflow(10, revision, 213, [new HostedJob("Sample", "success")], []),
+                new HostedWorkflow(9, new string('a', 40), 400, [], ["Retest the current main revision."])));
+        }
+        var window = new MainWindow(work, Fetch);
         var content = (FrameworkElement)window.Content;
         window.Content = null;
         void Layout(int width = 1014, int height = 701)
@@ -138,6 +147,9 @@ internal static class Program
         await Ready();
         Read("Trial 1.0.1");
         Render("verified");
+        Click("View Windows checks");
+        Read("Still open");
+        Click("Package details");
         Click("InboxTab");
         var incomplete = Path.Combine(inbox, "installer.bin");
         File.Delete(incomplete);
@@ -160,6 +172,14 @@ internal static class Program
         await window.OpenReviewAsync(watch);
         Read("Verification held");
         Click("SourceTab");
+        if (calls != 0) throw new InvalidOperationException("Unexpected request.");
+        Click("Read public GitHub checks");
+        await Ready();
+        Read("Retest the current main revision.");
+        Read("3m 33s");
+        Click("Refresh from GitHub");
+        await Ready();
+        Read("GitHub status unavailable");
         await window.ReadReportAsync(watch);
         Read("Report rejected");
         if (args.Length >= 2)
@@ -175,6 +195,46 @@ internal static class Program
             Read("Revision mismatch");
             Read("skipped");
             Render("held");
+        }
+        var review = new ReviewInput(Path.Combine(inbox, "candidate.json"), Path.Combine(inbox, "baseline.json"),
+            new ArtifactPaths(Path.Combine(inbox, "installer.bin"), Path.Combine(inbox, "desktop.bin"), Path.Combine(inbox, "service.zip")),
+            trust.PublisherSha256, pick.After.BackendManifestSha256,
+            new PreviousService(Path.Combine(seed, "target", "service.zip"), pick.Before.BackendManifestSha256));
+        File.WriteAllText(Path.Combine(inbox, "installer.bin"), "inert setup B");
+        var profile = Path.Combine(work, "review.local.json");
+        var evidencePath = Path.Combine(work, "evidence.local.json");
+        var note = Path.Combine(work, "observation.txt");
+        var status = new EvidenceIndex(EvidenceIndex.SchemaName, pick.Approval.BaselineSha256,
+            pick.Approval.CandidateSha256, new string('c', 40), null, null, DateTimeOffset.UtcNow,
+            [new Observation("upgradeRoute", "blocked", "Dependency review required.", note, Wire.Digest("Observation"u8.ToArray()))]);
+        File.WriteAllBytes(evidencePath, Wire.Write(status));
+        File.WriteAllText(note, "Observation");
+        File.WriteAllBytes(profile, Wire.Write(review));
+        await window.OpenReviewAsync(profile, evidencePath);
+        Read("1 supporting file");
+        Read("Service procedure   ·   blocked");
+        Click("View Windows checks");
+        Read("Dependency review required.");
+        File.AppendAllText(note, "Changed");
+        Click("Package details");
+        Click("Recheck files");
+        await Ready();
+        Click("View Windows checks");
+        Read("The supporting file changed.");
+        if (args.Length == 5)
+        {
+            var local = new MainWindow(work);
+            await local.OpenReviewAsync(args[3], args[4]);
+            var localContent = (FrameworkElement)local.Content;
+            local.Content = null;
+            content = localContent;
+            Read("supporting files matched");
+            Read("Dependency locks");
+            Render("private-review");
+            Click("View Windows checks");
+            Read("Blocked or changed");
+            Render("private-checks");
+            local.Close();
         }
         window.Close();
         Console.WriteLine("PASS: 7 rehearsals, restart reconciliation, history, pin, partial transfer, file review, source reports and invalid input.");

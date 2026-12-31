@@ -4,6 +4,7 @@
     <RootNamespace>Companion.Releases</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Tests" />
     <ProjectReference Include="../Protocol/Protocol.csproj" />
     <ProjectReference Include="../PracticeRunner/PracticeRunner.csproj" />
   </ItemGroup>

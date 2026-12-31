@@ -13,6 +13,7 @@ namespace Companion.Desktop;
 public partial class MainWindow : Window
 {
     private readonly string data;
+    private readonly Func<CancellationToken, Task<SourceSnapshot>> publicChecks;
     private readonly Exercises exercises;
     private readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromMinutes(2) };
     private readonly CancellationTokenSource shutdown = new();
@@ -30,21 +31,22 @@ public partial class MainWindow : Window
     private string? inboxError;
     private DateTimeOffset? checkedAt;
 
-    public MainWindow(string? dataPath = null)
+    public MainWindow(string? dataPath = null, Func<CancellationToken, Task<SourceSnapshot>>? reader = null)
     {
         InitializeComponent();
+        publicChecks = reader ?? GitHubChecks.FetchAsync;
         data = dataPath ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "CompanionReleasesPreview");
         exercises = new Exercises(Path.Combine(data, "Exercises"));
         Footer.Text = "Ready for local file review";
         poll.Tick += async (_, _) =>
         {
-            if (CanPoll) await RefreshAsync();
+            if (CanPoll) await RefreshAsync(true);
         };
         Activated += async (_, _) =>
         {
             if (CanPoll && (checkedAt == null || DateTimeOffset.Now - checkedAt >= poll.Interval))
-                await RefreshAsync();
+                await RefreshAsync(true);
         };
         Loaded += (_, _) => SystemEvents.PowerModeChanged += OnPowerChange;
         Closed += (_, _) =>
@@ -53,6 +55,8 @@ public partial class MainWindow : Window
             poll.Stop();
             shutdown.Cancel();
         };
+        Shell.SizeChanged += (_, _) => SideNote.Visibility = Shell.ActualHeight >= 595
+            ? Visibility.Visible : Visibility.Collapsed;
         Review();
     }
 
@@ -61,7 +65,7 @@ public partial class MainWindow : Window
     private void OnPowerChange(object sender, PowerModeChangedEventArgs args)
     {
         if (args.Mode == PowerModes.Resume)
-            Dispatcher.InvokeAsync(async () => { if (CanPoll) await RefreshAsync(); });
+            Dispatcher.InvokeAsync(async () => { if (CanPoll) await RefreshAsync(true); });
     }
 
     private Brush ColorOf(string key) => (Brush)FindResource(key);
@@ -154,7 +158,7 @@ public partial class MainWindow : Window
         try
         {
             await task();
-            Footer.Text = "Last local check   " + DateTime.Now.ToString("t");
+            Footer.Text = "Last check   " + DateTime.Now.ToString("t");
         }
         catch (Exception ex)
         {
@@ -172,27 +176,31 @@ public partial class MainWindow : Window
 
     private void ShowReview(object sender, RoutedEventArgs e) => Review();
 
-    public Task OpenReviewAsync(string path) => DoAsync("Checking signed records, desktop files and every service member...",
+    public Task OpenReviewAsync(string path, string? index = null, Inspection? expected = null) => DoAsync("Checking signed records, desktop files and every service member...",
         async () =>
         {
-            var result = await Task.Run(() => ReviewInput.Load(path).Inspect());
+            var result = await Task.Run(() => ReviewInput.InspectProfile(path, expected));
+            ResetEvidence();
+            if (index != null) await ReadEvidence(result, index);
             stagedReview = false;
             lastProfile = path;
             inspection = result;
             packageError = null;
             Review();
         },
-        reason => { stagedReview = false; inspection = null; lastProfile = null; packageError = reason; Review(); });
+        reason => { ResetEvidence(); stagedReview = false; inspection = null; lastProfile = null; packageError = reason; Review(); });
 
     private static string Short(string hash) => hash[..12] + "…" + hash[^12..];
 
     private void Review()
     {
+        var saved = Path.Combine(AppContext.BaseDirectory, "review.local.json");
+        var hasSaved = File.Exists(saved);
         var browse = ActionButton("Open review profile", async () =>
         {
             var file = Pick("Choose a trusted offline review profile");
             if (file != null) await OpenReviewAsync(file);
-        }, true);
+        }, !hasSaved && inspection == null);
         if (inspection == null)
         {
             Begin(ReviewTab, "Package review", "Check a release before testing",
@@ -204,9 +212,14 @@ public partial class MainWindow : Window
             Row("Service", "Reviewed manifest and every file in the archive");
             Row("Approval", "Unavailable in this preview", "Amber");
             Notice("Try the full sequence locally", "Run a rehearsal with disposable data to see how approval, recovery and delivery work. Your installed application stays unchanged.");
-            var buttons = new List<Button> { browse };
-            var saved = Path.Combine(AppContext.BaseDirectory, "review.local.json");
-            if (File.Exists(saved)) buttons.Add(ActionButton("Check saved pair", async () => await OpenReviewAsync(saved)));
+            var buttons = new List<Button>();
+            if (hasSaved)
+            {
+                var proof = Path.Combine(AppContext.BaseDirectory, "evidence.local.json");
+                buttons.Add(ActionButton("Check saved pair", async () =>
+                    await OpenReviewAsync(saved, File.Exists(proof) ? proof : null), true));
+            }
+            buttons.Add(browse);
             buttons.Add(ActionButton("Try a rehearsal", ShowPractice));
             Actions([.. buttons]);
             return;
@@ -223,7 +236,35 @@ public partial class MainWindow : Window
             (v.ServiceChanged ? "Changed service" : "Unchanged service"), v.ServiceChanged ? "Amber" : "Brand");
         Row("Candidate record", Short(v.CandidateRecordSha256));
         Row("Prior stable record", Short(v.StableRecordSha256));
+        if (v.Comparison is { } changes)
+        {
+            Row("Service files", $"{changes.Retained:N0} unchanged   ·   {changes.Added:N0} new   ·   " +
+                $"{changes.Replaced:N0} replaced   ·   {changes.Removed:N0} removed");
+            Row("Dependency locks", $"Runtime {changes.RuntimeLock.ToLowerInvariant()}   ·   " +
+                $"Build {changes.BuildLock.ToLowerInvariant()}", changes.NeedsDependencyReview ? "Alert" : "Brand");
+        }
+        else Row("Prior service", "Comparison unavailable. Open a review profile with the previous archive and manifest.", "Amber");
+        if (evidence != null)
+        {
+            var hard = evidence.Rows.Where(x => x.State is "blocked" or "changed" or "unavailable").ToArray();
+            var files = evidence.MatchedFiles == 1 ? "1 supporting file matched" : $"{evidence.MatchedFiles} supporting files matched";
+            var count = hard.Length switch
+            {
+                0 => "Review required",
+                1 => "1 needs attention",
+                _ => $"{hard.Length} need attention"
+            };
+            Row("Windows evidence", $"{files}   ·   {count}", hard.Length > 0 ? "Alert" : "Blue");
+            if (hard.Length > 0)
+                Row("First issue", hard[0].Title + "   ·   " + hard[0].State, "Alert");
+        }
+        if (evidenceError != null) Notice("Evidence unavailable", evidenceError, "Alert");
         Notice("Production remains on hold", v.Next + " File verification cannot establish Windows acceptance.", "Amber");
+        var actions = new List<Button> { ActionButton("View Windows checks", QualificationPage, true) };
+        if (lastProfile is string selected)
+            actions.Add(ActionButton("Recheck files", async () => await OpenReviewAsync(selected, evidencePath, v)));
+        actions.Add(browse);
+        Actions([.. actions]);
         var details = new StackPanel();
         foreach (var (key, hash) in new[]
         {
@@ -237,10 +278,5 @@ public partial class MainWindow : Window
                 FontFamily = new FontFamily("Consolas"), FontSize = 13, Padding = new(7), Margin = new(0, 2, 0, 8) });
         }
         Add(new Expander { Header = "Show full file fingerprints", Content = details }, 16);
-        var actions = new List<Button> { browse };
-        if (lastProfile is string selected)
-            actions.Add(ActionButton("Recheck files", async () => await OpenReviewAsync(selected)));
-        actions.Add(ActionButton("Try a rehearsal", ShowPractice));
-        Actions([.. actions]);
     }
 }
