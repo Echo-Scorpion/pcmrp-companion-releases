@@ -53,7 +53,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Echo-Scorpion/pcmrp-companion-vm-updater
-          ref: 470e9c26ac32a2f0d8c5cadf0b8c495315afb6f1
+          ref: 9453ed9d9eec5f89e39f85190907609a5a12388d
           path: .interop/updater
           persist-credentials: false
       - name: Verify the desktop and the updater together

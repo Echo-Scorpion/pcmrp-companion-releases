@@ -71,6 +71,26 @@ foreach ($name in $cases.Keys) {
     if ($name -ceq 'unchanged') { $null = dotnet $client prepare $dir unchanged }
     else { $null = dotnet $client prepare $dir }
     if ($LASTEXITCODE) { throw "Failed to prepare $name" }
+    if ($name -ceq 'changed') {
+        $identity = Get-Content -LiteralPath (Join-Path $dir 'trust.json') -Raw | ConvertFrom-Json
+        $inbox = Join-Path $dir 'inbox'
+        $proof = Get-Content -LiteralPath (Join-Path $inbox 'evidence.json') -Raw | ConvertFrom-Json
+        $receiver = Join-Path $dir 'receiver.local.json'
+        @{
+            publisherSha256 = $identity.publisherSha256
+            operatorSha256 = $identity.operatorSha256
+            destination = 'fictional-stable'
+            currentRecord = 'target/current.json'
+            reviewedManifestSha256 = $proof.reviewedManifestSha256
+        } | ConvertTo-Json | Set-Content -LiteralPath $receiver -Encoding utf8NoBOM
+        $snapshot = Get-PracticeState $dir
+        $message = dotnet $coordinator preflight $receiver $inbox 2>&1
+        if ($LASTEXITCODE -ne 1 -or "$message" -notmatch 'Wrong operation scope' -or
+            (Test-Path -LiteralPath (Join-Path $dir 'receipt.json')) -or
+            $snapshot -cne (Get-PracticeState $dir)) {
+            throw 'A practice approval must be refused without effects by connected preflight'
+        }
+    }
     if ($name -in 'changed', 'unchanged') {
         if ($IsWindows) { $null = dotnet $worker --console $dir }
         else { $null = dotnet $coordinator run $dir }
