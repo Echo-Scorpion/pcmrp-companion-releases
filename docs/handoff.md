@@ -9,15 +9,15 @@ Prepare all evidence and workstation files before starting the approval clock. K
 | Plan fields | What the operator verifies |
 | --- | --- |
 | `reviewProfile` | Path to the [private review profile](protocol.md#read-only-local-review) including the retained service archive in `previousService`. |
-| `observations` | Path to the [Windows evidence index](evidence.md). All 16 observations must be recorded. The source, tested and merged commits must agree. |
-| `receipts`, `receiptSha256` | A private directory and an object keyed by the 17 names in [Evidence.Required](../src/Protocol/Approval.cs). Each value is the uppercase SHA-256 of an independently reviewed file named after that check with the extension `.bin`. Each file is 1 byte to 16 MiB. The two native sign-in receipts must be different. |
+| `observations` | Path to the [Windows evidence index](evidence.md). All observations for the selected route must be recorded. The source, tested and merged commits must agree. |
+| `receipts`, `receiptSha256` | A private directory and an object keyed by [Evidence.RequiredFor](../src/Protocol/Approval.cs). Each value is the uppercase SHA-256 of an independently reviewed file named after that check with the extension `.bin`. Each file is 1 byte to 16 MiB. |
 | `stable`, `setup`, `setupSha256` | Paths to the final signed stable envelope and the shared workstation setup, plus the reviewed setup hash. Verify the publisher, helpers and enclosed desktop payload separately. |
 | `operatorSha256`, `operatorPurpose` | SHA-256 of the enrolled approval certificate and its single critical purpose OID in the UUID arc `2.25`. Keep this identity separate from the publisher. |
-| `destination`, `recoveryOwner`, `upgradeRoute` | Receiver destination, designated recovery owner and either `reviewed` for a service replacement or `unchanged` for a pinned service. |
+| `destination`, `recoveryOwner`, `upgradeRoute` | Receiver destination, designated recovery owner and route. Choose `staged` for [two-stage service replacement](protocol.md#two-stages-for-service-replacements), `reviewed` for the original service replacement procedure or `unchanged` for a pinned service. |
 | `windowEndUtc`, `expectedMinutes`, `recoveryMinutes`, `observationMinutes` | Absolute UTC end and positive integer budgets. Allow time to sign, transfer and verify. All work must fit within one hour of approval. |
 | `targetSha256`, `procedureSha256` | Distinct hashes of the receiver's destination file and reviewed procedure descriptor. Obtain these independently of the delivery. |
 
-The evidence index organizes Windows observations by workflow. The 17 machine receipts support the separate connected preflight contract. One workflow can require several receipts. Check their actual contents and keep any missing evidence on hold.
+The staged route reuses the eight [laptop reports](evidence.md#laptop-rehearsal) for handoff. Each report must match the same named receipt in the plan. Both live sign-ins remain pending until after authorized service activation. The original routes require 16 observations and all 17 receipts, including two distinct native sign-ins. Check their actual contents and keep incomplete evidence on hold.
 
 ## Inspect before signing
 

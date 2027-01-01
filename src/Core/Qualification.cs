@@ -9,6 +9,7 @@ public sealed record EvidenceIndex(string Schema, string BaselineSha256, string 
     Observation[] Observations)
 {
     public const string SchemaName = "companion-local-evidence-1";
+    public const string StagedSchema = "companion-staged-evidence-1";
 }
 
 public sealed record Finding(string Id, string Title, string State, string Detail);
@@ -20,6 +21,10 @@ public sealed record Qualification(string BaselineSha256, string CandidateSha256
     public string Disposition => "ReviewOnly";
     public bool DeploymentAuthorized => false;
     public bool SafeToDisconnect => false;
+    public bool IsStaged { get; init; }
+    public const string ClientGate = "After approved activation, both signed desktop versions must sign in through the gateway and reopen saved work before publication.";
+    public const string StagedIdentities = "Staged delivery needs distinct signed desktop versions and service manifests.";
+    public string? BeforePublication => IsStaged ? ClientGate : null;
 
     private static readonly (string Id, string Title, string Guidance)[] Checklist =
     [
@@ -41,15 +46,32 @@ public sealed record Qualification(string BaselineSha256, string CandidateSha256
         ("review", "Operator review", "Retain an independent decision on outstanding Windows evidence, service changes and recovery.")
     ];
 
-    public static IEnumerable<Finding> Pending() =>
-        Checklist.Select(x => new Finding(x.Id, x.Title, "open", x.Guidance));
+    private static readonly (string Id, string Title, string Guidance)[] Laptop =
+    [
+        ("sourceChecks", "Reviewed source", "Match the frozen revision and checks to the reviewed merge."),
+        ("publisher", "Signed pair and upgrade route", "Verify the publisher, installer, desktop, service and manifest against the baseline and review the replacement procedure."),
+        ("desktopLifecycle", "Setup and updates", "Check clean setup, direct upgrade, open windows, retry, offline use, shortcuts, enrollment and settings."),
+        ("priorCompatibility", "Previous version", "Check the earlier client on isolated data before upgrade, with the new service and after recovery. Verify access and saved work."),
+        ("candidateCompatibility", "New version", "Check the new client on the same isolated data. Verify permissions and reopen work before and after recovery."),
+        ("recovery", "Migration and recovery", "Retry an interrupted migration. Time the restore and check decisions, receipts and work saved after backup."),
+        ("affectedWorkflows", "Work and equipment", "Exercise affected employee tasks, permissions and devices."),
+        ("operatorReview", "Independent review", "Review the evidence, exclusions, recovery plan and remaining activation checks.")
+    ];
 
-    public static Qualification Read(Inspection selection, string indexPath)
+    public static IEnumerable<Finding> Pending(bool staged = false) =>
+        (staged ? Laptop : Checklist).Select(x => new Finding(x.Id, x.Title, "open", x.Guidance));
+
+    public static Qualification Read(Inspection selection, string indexPath) =>
+        Read(selection, indexPath, Artifacts.Read(indexPath), out _);
+
+    internal static Qualification Read(Inspection selection, string indexPath, byte[] bytes, out EvidenceIndex data)
     {
-        var bytes = Artifacts.Read(indexPath);
-        var data = Wire.Read<EvidenceIndex>(bytes);
-        Wire.Require(data.Schema == EvidenceIndex.SchemaName && data.BaselineSha256 == selection.StableRecordSha256
+        data = Wire.Read<EvidenceIndex>(bytes);
+        var staged = data.Schema == EvidenceIndex.StagedSchema;
+        var checklist = staged ? Laptop : Checklist;
+        Wire.Require((staged || data.Schema == EvidenceIndex.SchemaName) && data.BaselineSha256 == selection.StableRecordSha256
             && data.CandidateSha256 == selection.CandidateRecordSha256, "Evidence belongs to a different signed selection.");
+        Wire.Require(!staged || selection.ServiceChanged, "Staged checks require a service replacement.");
         Wire.Require(data.CapturedUtc.Offset == TimeSpan.Zero && data.CapturedUtc > DateTimeOffset.UnixEpoch
             && data.CapturedUtc <= DateTimeOffset.UtcNow, "Invalid evidence capture time.");
         Wire.Require(Wire.Revision(data.SourceRevision) && (data.TestedRevision == null || Wire.Revision(data.TestedRevision))
@@ -58,15 +80,20 @@ public sealed record Qualification(string BaselineSha256, string CandidateSha256
         var checks = new Dictionary<string, Observation>(StringComparer.Ordinal);
         foreach (var item in data.Observations)
         {
-            Wire.Require(item is not null && Checklist.Any(x => x.Id == item.Id) && checks.TryAdd(item.Id, item)
+            Wire.Require(item is not null && checklist.Any(x => x.Id == item.Id) && checks.TryAdd(item.Id, item)
                 && item.State is "recorded" or "partial" or "blocked"
                 && !string.IsNullOrWhiteSpace(item.Note) && item.Note.Length <= 600 && !item.Note.Any(char.IsControl)
                 && !string.IsNullOrWhiteSpace(item.File) && Wire.Hash(item.Sha256), "Unexpected or incomplete evidence entry.");
         }
         var hits = new HashSet<string>();
         var rows = new List<Finding>();
-        foreach (var (id, title, guidance) in Checklist)
+        foreach (var (id, title, guidance) in checklist)
         {
+            if (staged && id == "publisher" && !selection.DistinctBuilds)
+            {
+                rows.Add(new(id, title, "blocked", StagedIdentities));
+                continue;
+            }
             if (!checks.TryGetValue(id, out var check))
             {
                 rows.Add(new(id, title, "open", guidance));
@@ -81,7 +108,11 @@ public sealed record Qualification(string BaselineSha256, string CandidateSha256
                     rows.Add(new(id, title, "changed", "The supporting file changed. Recheck this observation."));
                     continue;
                 }
-                hits.Add(check.Sha256);
+                if (!hits.Add(check.Sha256) && staged)
+                {
+                    rows.Add(new(id, title, "blocked", "Each laptop check needs its own evidence file."));
+                    continue;
+                }
                 rows.Add(new(id, title, check.State, check.Note));
             }
             catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException)
@@ -91,6 +122,6 @@ public sealed record Qualification(string BaselineSha256, string CandidateSha256
         }
         Wire.Require(Artifacts.Read(indexPath).SequenceEqual(bytes), "Evidence index changed during review.");
         return new(data.BaselineSha256, data.CandidateSha256, data.SourceRevision, data.TestedRevision,
-            data.MergedRevision, data.CapturedUtc, hits.Count, [.. rows]);
+            data.MergedRevision, data.CapturedUtc, hits.Count, [.. rows]) { IsStaged = staged };
     }
 }
