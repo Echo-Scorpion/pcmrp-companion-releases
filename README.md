@@ -26,7 +26,7 @@ Choose **Service upgrade**, review the practice pair and run it. Try **Older des
 | View | What it establishes |
 | --- | --- |
 | Package review | Signed records, version progression, installer length, desktop and service hashes and every archived service member. It never executes an installer. |
-| Windows checks | Match a private [evidence index](docs/evidence.md) to the two signed records. Identify blocked, partial, missing and changed observations. |
+| Windows checks | Match a private [evidence index](docs/evidence.md) to the two signed records. For a staged release, review eight laptop reports and see which live checks remain after approval. |
 | Trial inbox | One pin and one waiting trial. Open a trusted watch profile and choose whether to check every two minutes while the app is open. |
 | Source checks | Read the current public main revision and inspect both GitHub workflows on demand. For offline reports, try [a passing example](examples/source.json) and [a held example](examples/hold.json). The examples are fictional. A skipped job or mismatched commit blocks a source pass. |
 | Rehearse release | Try a desktop fix, service replacement, unverified backup, sign-in failure, incomplete distribution, missing workstation receipt or interrupted service write. |
@@ -67,6 +67,6 @@ Read the [operator handoff guide](docs/handoff.md) before using `review-handoff 
 
 Windows CI runs the desktop interaction harness using a temporary folder. Run it locally after building with `dotnet run --project tools/DesktopChecks -c Release --no-build -- artifacts/screens examples/source.json examples/hold.json`. Portable tests run on Windows and Linux. Hosted CI uses synthetic examples without employee credentials or access to a production target.
 
-Run `./tools/Test-Interop.ps1 -UpdaterRoot ../pcmrp-companion-vm-updater` with the [pinned updater revision](https://github.com/Echo-Scorpion/pcmrp-companion-vm-updater/tree/edf58f93572819c38b82ad76454de069720ae417). Windows CI compares the shared source files byte for byte and exercises the two separate compiled tools. The check covers retained and changed services, backup refusal, rollback after a later save, incomplete distribution, refusal of practice credentials by preflight and replay of the original operation.
+Run `./tools/Test-Interop.ps1 -UpdaterRoot ../pcmrp-companion-vm-updater` with the [pinned updater revision](https://github.com/Echo-Scorpion/pcmrp-companion-vm-updater/tree/5d09c5280858825712919ad9fc41432197595ff0). Windows CI compares the shared source files byte for byte and exercises the two separate compiled tools. The check covers retained and changed services, backup refusal, rollback after a later save, incomplete distribution, refusal of practice credentials by preflight and replay of the original operation.
 
 Read [AGENTS.md](AGENTS.md) and the [protocol](docs/protocol.md) before contributing. The [Apache License 2.0](LICENSE) covers this project. See [NOTICE](NOTICE).

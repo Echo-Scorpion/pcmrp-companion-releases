@@ -255,6 +255,8 @@ public partial class MainWindow : Window
                 _ => $"{hard.Length} need attention"
             };
             Row("Windows evidence", $"{files}   ·   {count}", hard.Length > 0 ? "Alert" : "Blue");
+            if (evidence.IsStaged)
+                Row("Staged release", "Laptop evidence only   ·   Both live sign-ins still pending", "Amber");
             if (hard.Length > 0)
                 Row("First issue", hard[0].Title + "   ·   " + hard[0].State, "Alert");
         }

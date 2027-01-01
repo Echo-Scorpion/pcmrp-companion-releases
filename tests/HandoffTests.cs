@@ -1,6 +1,8 @@
 using Companion.Protocol;
 using Companion.Releases;
+using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
@@ -12,6 +14,150 @@ public sealed class HandoffTests : IDisposable
     private readonly string profile, plan, index, proofs, delivery;
     private readonly EvidenceIndex proof;
     private readonly HandoffPlan input;
+
+    private static readonly string[] BundleNames =
+    [
+        "sourceChecks", "publisher", "desktopLifecycle", "priorCompatibility",
+        "candidateCompatibility", "recovery", "affectedWorkflows", "operatorReview"
+    ];
+
+    private (EvidenceIndex Index, HandoffPlan Plan) Staged()
+    {
+        var reports = BundleNames.Select(id =>
+        {
+            var file = Path.Combine(proofs, id + ".bin");
+            File.WriteAllText(file, "Fictional isolated observation for " + id);
+            return new Observation(id, "recorded", "Fictional isolated observation", file, Wire.Digest(Artifacts.Read(file)));
+        }).ToArray();
+        var snapshot = proof with { Schema = "companion-staged-evidence-1", Observations = reports };
+        var proposal = input with { UpgradeRoute = "staged", ReceiptSha256 = reports.ToDictionary(x => x.Id, x => x.Sha256) };
+        File.WriteAllBytes(index, Wire.Write(snapshot));
+        File.WriteAllBytes(plan, Wire.Write(proposal));
+        return (snapshot, proposal);
+    }
+
+    [Fact]
+    public void StagedReviewKeepsNativeChecksOutOfLaptopProof()
+    {
+        Staged();
+        var review = Handoff.Review(plan);
+        Assert.Empty(review.Holds);
+        Assert.Contains("both signed desktop versions", review.BeforePublication);
+        Assert.False(review.OrderIssued);
+        Assert.False(review.SafeToDisconnect);
+        Handoff.Seal(plan, review.DecisionSha256!, delivery, cert);
+        var p = ReviewInput.Load(profile);
+        var order = Selection.Check(delivery, new Trust(p.PublisherSha256, input.OperatorSha256,
+            input.Destination), Approval.Connected, DateTimeOffset.UtcNow);
+        Assert.Equal("staged", order.Evidence.UpgradeRoute);
+        Assert.Equal(BundleNames.Order(), order.Evidence.Receipts.Keys.Order());
+        Assert.Equal(BundleNames.Select(x => x + ".bin").Order(),
+            Directory.GetFiles(Path.Combine(delivery, "receipts")).Select(Path.GetFileName).Order());
+    }
+
+    [Theory]
+    [InlineData("partial")]
+    [InlineData("absent")]
+    [InlineData("relabel")]
+    [InlineData("reused")]
+    [InlineData("different")]
+    [InlineData("extra")]
+    [InlineData("unavailable")]
+    public void IncompleteOrUnrelatedLaptopEvidenceCannotBeSigned(string fault)
+    {
+        var (snapshot, proposal) = Staged();
+        var original = Handoff.Review(plan);
+        Assert.NotNull(original.DecisionSha256);
+        var rows = snapshot.Observations;
+        var prior = rows.Single(x => x.Id == "priorCompatibility");
+        var newer = rows.Single(x => x.Id == "candidateCompatibility");
+        switch (fault)
+        {
+            case "partial": rows[0] = rows[0] with { State = "partial" }; break;
+            case "absent": snapshot = snapshot with { Observations = rows[1..] }; break;
+            case "relabel": proposal = proposal with { UpgradeRoute = "reviewed" }; break;
+            case "reused":
+                File.Copy(prior.File, newer.File, true);
+                rows[Array.IndexOf(rows, newer)] = newer with { Sha256 = prior.Sha256 };
+                proposal.ReceiptSha256[newer.Id] = prior.Sha256;
+                break;
+            case "different":
+                var other = Path.Combine(root, "alternate.txt");
+                File.WriteAllText(other, "Different laptop result");
+                rows[0] = rows[0] with { File = other, Sha256 = Wire.Digest(Artifacts.Read(other)) };
+                break;
+            case "extra": proposal.ReceiptSha256.Add("oldNativeSignIn", prior.Sha256); break;
+            case "unavailable": File.Delete(prior.File); break;
+        }
+        File.WriteAllBytes(index, Wire.Write(snapshot));
+        File.WriteAllBytes(plan, Wire.Write(proposal));
+        Assert.Null(Handoff.Review(plan).DecisionSha256);
+        Assert.Throws<InvalidDataException>(() => Handoff.Seal(plan, original.DecisionSha256!, delivery, cert));
+        Assert.False(Directory.Exists(delivery));
+    }
+
+    [Fact]
+    public void StagedIndexCannotReplaceLegacyQualificationOrInventNativeProof()
+    {
+        var pair = ReviewInput.InspectProfile(profile);
+        var legacy = Qualification.Read(pair, index);
+        Assert.False(legacy.IsStaged);
+        File.WriteAllBytes(plan, Wire.Write(input with { UpgradeRoute = "staged" }));
+        Assert.Null(Handoff.Review(plan).DecisionSha256);
+        var (snapshot, _) = Staged();
+        Assert.Equal(BundleNames, Qualification.Pending(staged: true).Select(r => r.Id));
+        Assert.Equal(Evidence.RequiredFor(Evidence.Staged), BundleNames);
+        var laptop = Qualification.Read(pair, index);
+        Assert.True(laptop.IsStaged);
+        Assert.Equal(8, laptop.MatchedFiles);
+        Assert.False(laptop.DeploymentAuthorized);
+        Assert.False(laptop.SafeToDisconnect);
+        Assert.NotNull(laptop.BeforePublication);
+        snapshot.Observations[0] = snapshot.Observations[0] with { Id = "oldNativeSignIn" };
+        File.WriteAllBytes(index, Wire.Write(snapshot));
+        Assert.Throws<InvalidDataException>(() => Qualification.Read(pair, index));
+    }
+
+    [Fact]
+    public void RepackedBaselineWithNewDesktopCannotEnterStagedApproval()
+    {
+        var (snapshot, _) = Staged();
+        var p = ReviewInput.Load(profile);
+        var previous = Release.Read(Artifacts.Read(p.Baseline), p.PublisherSha256, "stable");
+        var next = Release.Read(Artifacts.Read(p.Candidate), p.PublisherSha256, "candidate");
+        File.Copy(p.PreviousService!.Archive, p.Artifacts.Backend, true);
+        using (var zip = ZipFile.Open(p.Artifacts.Backend, ZipArchiveMode.Update)) zip.Comment = "Different ZIP";
+        next = next with { BackendManifestSha256 = previous.BackendManifestSha256,
+            BackendSha256 = Wire.Digest(Artifacts.Read(p.Artifacts.Backend)) };
+        Assert.NotEqual(previous.BackendSha256, next.BackendSha256);
+        Assert.NotEqual(previous.ExecutableSha256, next.ExecutableSha256);
+
+        using var issuerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var issuer = new CertificateRequest("CN=Synthetic publisher", issuerKey, HashAlgorithmName.SHA256)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(2));
+        string Save(string path, Release release)
+        {
+            var cms = new SignedCms(new ContentInfo(Wire.Write(release)));
+            cms.ComputeSignature(new CmsSigner(issuer) { IncludeOption = X509IncludeOption.EndCertOnly,
+                DigestAlgorithm = new Oid("2.16.840.1.101.3.4.2.1") }, true);
+            var bytes = Wire.Write(new { signedRelease = cms.Encode() });
+            File.WriteAllBytes(path, bytes);
+            return Wire.Digest(bytes);
+        }
+        File.WriteAllBytes(profile, Wire.Write(p with { PublisherSha256 = Wire.Digest(issuer.RawData),
+            ReviewedManifestSha256 = previous.BackendManifestSha256 }));
+        File.WriteAllBytes(index, Wire.Write(snapshot with { BaselineSha256 = Save(p.Baseline, previous),
+            CandidateSha256 = Save(p.Candidate, next) }));
+        Save(input.Stable, next with { Channel = "stable" });
+        var pair = ReviewInput.InspectProfile(profile);
+        Assert.True(pair.ServiceChanged);
+        Assert.Contains(Qualification.Read(pair, index).Rows, row => row.Id == "publisher" && row.State == "blocked");
+        var review = Handoff.Review(plan);
+        Assert.Null(review.DecisionSha256);
+        Assert.Contains(review.Holds, h => h.Contains("manifest"));
+        Assert.Throws<InvalidDataException>(() => Handoff.Seal(plan, new string('B', 64), delivery, cert));
+        Assert.False(Directory.Exists(delivery));
+    }
 
     public HandoffTests()
     {

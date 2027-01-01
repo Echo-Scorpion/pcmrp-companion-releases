@@ -221,6 +221,22 @@ internal static class Program
         await Ready();
         Click("View Windows checks");
         Read("The supporting file changed.");
+        var staged = status with
+        {
+            Schema = EvidenceIndex.StagedSchema,
+            Observations = [new Observation("priorCompatibility", "partial", "Saved work available",
+                note, Wire.Digest(File.ReadAllBytes(note)))]
+        };
+        File.WriteAllBytes(evidencePath, Wire.Write(staged));
+        await window.OpenReviewAsync(profile, evidencePath);
+        Read("Both live sign-ins still pending");
+        Click("View Windows checks");
+        Read("0 of 8 recorded");
+        Read("Existing desktop 1.0.0");
+        Read("New desktop 1.0.1");
+        Read("Saved work available");
+        Read("Migration and recovery");
+        Render("staged-review");
         if (args.Length == 5)
         {
             var local = new MainWindow(work);

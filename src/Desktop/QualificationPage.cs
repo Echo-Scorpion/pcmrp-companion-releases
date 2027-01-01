@@ -37,13 +37,18 @@ public partial class MainWindow
             Actions(ActionButton("Review packages", Review, true));
             return;
         }
+        var staged = evidence?.IsStaged == true;
         Begin(QualificationTab, "Offline review  /  production held",
             $"Windows checks for {pair.Version}",
-            "These are historical observations. Matching a supporting file proves its contents are unchanged since indexing. Each result still needs operator review.", "Amber");
+            staged
+                ? "Review the laptop results first. Both versions still need a live check before anyone receives the update."
+                : "These are historical observations. Matching a supporting file proves its contents are unchanged since indexing. Each result still needs operator review.", "Amber");
 
         if (evidenceError != null) Notice("Evidence not loaded", evidenceError, "Alert");
         if (evidence is { } data)
         {
+            if (staged)
+                Row("Laptop rehearsal", $"{data.Rows.Count(r => r.State == "recorded")} of {data.Rows.Length} recorded   ·   Live checks pending", "Amber");
             Row("Snapshot", $"{data.CapturedUtc.ToLocalTime():g}   ·   {data.MatchedFiles} supporting files matched");
             Row("Source revision", data.SourceRevision);
             Row("Tested merge", data.TestedMerge ? "Same revision reported" : "No matching tested merge recorded", "Amber");
@@ -62,6 +67,13 @@ public partial class MainWindow
         });
         Actions(ActionButton("Package details", Review, true), open);
 
+        if (staged)
+        {
+            Group("After approval  /  before publishing");
+            Row($"Existing desktop {pair.StableVersion}", "Pending   ·   Sign in after activation and reopen saved work through the gateway.", "Amber");
+            Row($"New desktop {pair.Version}", "Pending   ·   Repeat with the new version before the feed or shared installer changes.", "Amber");
+            Group("On this laptop  /  isolated data");
+        }
         var rows = evidence?.Rows ?? Qualification.Pending().ToArray();
         var groups = new[]
         {
@@ -79,6 +91,6 @@ public partial class MainWindow
                 Row(row.Title, (row.State is "changed" or "blocked" or "unavailable"
                     ? row.State.ToUpperInvariant() + "   ·   " : "") + row.Detail, tone);
         }
-        Notice("Stay connected for a live pilot", "No production connection, current backup, workstation receipt or deployment authorization is established here.", "Amber");
+        Notice("When to disconnect", "Wait for confirmation from the server that it has taken over the approved job. Reviewing these files does not transfer a release.", "Amber");
     }
 }

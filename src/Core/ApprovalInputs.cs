@@ -24,7 +24,7 @@ internal sealed class ApprovalInputs : IDisposable
         var evidence = Wire.Read<EvidenceIndex>(Artifacts.Read(index));
         foreach (var observation in evidence.Observations)
             Hold(observation.File, 16L << 20, Path.GetDirectoryName(index));
-        foreach (var id in Evidence.Required)
+        foreach (var id in Evidence.RequiredFor(input.UpgradeRoute))
             Hold(Path.Combine(input.Receipts, id + ".bin"), 16L << 20);
         foreach (var (_, source, limit) in PayloadCache.Sources(profile, input.Stable, input.Setup))
             Hold(source, limit);

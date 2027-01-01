@@ -26,6 +26,7 @@ public sealed record HandoffReview(string FromVersion, string Version, string So
 {
     public bool SafeToDisconnect => false;
     public bool OrderIssued => false;
+    public string? BeforePublication => UpgradeRoute == Evidence.Staged ? Qualification.ClientGate : null;
 }
 
 public sealed record SealedHandoff(Guid OperationId, string CandidateSha256, string Destination,
@@ -59,7 +60,7 @@ public static class Handoff
         var profile = ReviewInput.Load(profilePath);
         var selection = profile.Inspect();
         var original = Artifacts.Read(localEvidence);
-        var observations = Qualification.Read(selection, localEvidence);
+        var observations = Qualification.Read(selection, localEvidence, original, out var index);
         var before = Release.Read(Artifacts.Read(profile.Baseline), profile.PublisherSha256, "stable");
         var stable = Artifacts.Read(Resolve(p.Stable), 65536);
         selection.Candidate.RequirePromotion(Release.Read(stable, profile.PublisherSha256, "stable"));
@@ -79,8 +80,13 @@ public static class Handoff
         if (!Wire.Hash(p.TargetSha256) || !Wire.Hash(p.ProcedureSha256) || p.TargetSha256 == p.ProcedureSha256)
             holds.Add("Pin distinct destination configuration and recovery procedure files.");
         // Matching counts or locks are not proof that the updater accepts a service replacement.
-        if (selection.Comparison == null || p.UpgradeRoute != (selection.ServiceChanged ? "reviewed" : "unchanged"))
+        if (selection.Comparison == null || !Evidence.DistributionRoute(p.UpgradeRoute, selection.ServiceChanged))
             holds.Add("Review the service replacement and recovery route against the retained archive.");
+        var staged = p.UpgradeRoute == Evidence.Staged;
+        if (observations.IsStaged != staged)
+            holds.Add("The evidence index and delivery route must use the same qualification procedure.");
+        if (staged && !Evidence.DistinctBuilds(before, selection.Candidate))
+            holds.Add(Qualification.StagedIdentities);
         bool EnoughTime(DateTimeOffset at) => at >= now && p.WindowEndUtc.Offset == TimeSpan.Zero
             && p.WindowEndUtc > at && p.WindowEndUtc - at <= TimeSpan.FromHours(1)
             && p.RecoveryMinutes is >= 1 and <= 59 && p.ObservationMinutes is >= 1 and <= 59
@@ -90,13 +96,16 @@ public static class Handoff
         if (!windowValid)
             holds.Add("Approve a current window with enough time for deployment, recovery and observation.");
         var after = selection.Candidate;
-        foreach (var name in Evidence.Required)
+        var required = Evidence.RequiredFor(p.UpgradeRoute);
+        foreach (var name in required)
         {
             if (!p.ReceiptSha256.TryGetValue(name, out var pin) || !Wire.Hash(pin))
             {
                 holds.Add("Missing receipt: " + name);
                 continue;
             }
+            if (staged && !index.Observations.Any(item => item.Id == name && item.Sha256 == pin))
+                holds.Add("The handoff file differs from the laptop observation for " + name + ".");
             try
             {
                 using var stream = Artifacts.Open(Path.Combine(proofFolder, name + ".bin"), 16L << 20);
@@ -105,7 +114,7 @@ public static class Handoff
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
             { holds.Add("Unavailable receipt: " + name); }
         }
-        if (p.ReceiptSha256.Keys.Except(Evidence.Required, StringComparer.Ordinal).Any())
+        if (p.ReceiptSha256.Keys.Except(required, StringComparer.Ordinal).Any())
             holds.Add("Unexpected receipt names.");
         if (p.ReceiptSha256.TryGetValue("oldNativeSignIn", out var old) &&
             p.ReceiptSha256.GetValueOrDefault("newNativeSignIn") == old) holds.Add("Separate old and new sign-in proof required.");
@@ -247,7 +256,7 @@ public static class Handoff
                 "setup.bin" => report.SetupSha256,
                 _ => throw new InvalidDataException("Payload has no digest.")
             });
-        foreach (var name in Evidence.Required)
+        foreach (var name in Evidence.RequiredFor(p.UpgradeRoute))
             Copy(Path.Combine(proofs, name + ".bin"), Path.Combine("receipts", name + ".bin"),
                 16L << 20, p.ReceiptSha256[name]);
         Write("evidence.json", evidence);
