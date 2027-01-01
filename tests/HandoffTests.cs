@@ -37,6 +37,42 @@ public sealed class HandoffTests : IDisposable
     }
 
     [Fact]
+    public void StagedWindowSignsTheLongerBudgetExplicitly()
+    {
+        var (_, request) = Staged();
+        var chosen = request with { WindowEndUtc = DateTimeOffset.UtcNow.AddMinutes(180),
+            ExpectedMinutes = 85, RecoveryMinutes = 70, ObservationMinutes = 15 };
+        File.WriteAllBytes(plan, Wire.Write(chosen));
+        var reviewed = Handoff.Review(plan);
+        Assert.Empty(reviewed.Holds);
+        Assert.Equal(chosen.WindowEndUtc.AddMinutes(-170), reviewed.StartBeforeUtc);
+        Assert.False(reviewed.SafeToDisconnect);
+        var order = Handoff.Seal(plan, reviewed.DecisionSha256!, delivery, cert);
+        var seal = Wire.Read<DeliverySeal>(Wire.VerifiedCms(Artifacts.Read(
+            Path.Combine(delivery, "distribution.p7m")), input.OperatorSha256));
+        Assert.Equal("companion-distribution-staged-window-v1", seal.Scope);
+        Assert.Equal(chosen.WindowEndUtc, seal.DeadlineUtc);
+        Assert.Equal(85, seal.ExpectedMinutes);
+        Assert.Equal(chosen.WindowEndUtc.AddMinutes(-170), order.LatestStartUtc);
+    }
+
+    [Theory]
+    [InlineData(false, 150, 35)]
+    [InlineData(true, 100, 90)]
+    [InlineData(true, 150, int.MaxValue)]
+    [InlineData(true, 1442, 45)]
+    public void StagedWindowMaintainsLegacyLimitAndChecksReserves(bool staged, int duration, int expected)
+    {
+        var proposed = staged ? Staged().Plan : input;
+        File.WriteAllBytes(plan, Wire.Write(proposed with { WindowEndUtc = DateTimeOffset.UtcNow.AddMinutes(duration),
+            ExpectedMinutes = expected, RecoveryMinutes = 10, ObservationMinutes = 10 }));
+        var report = Handoff.Review(plan);
+        Assert.NotEmpty(report.Holds);
+        Assert.Null(report.DecisionSha256);
+        Assert.Null(report.StartBeforeUtc);
+    }
+
+    [Fact]
     public void StagedReviewKeepsNativeChecksOutOfLaptopProof()
     {
         Staged();
@@ -168,7 +204,7 @@ public sealed class HandoffTests : IDisposable
         var trust = Wire.Read<Trust>(Artifacts.Read(Path.Combine(parent, "trust.json")));
         var pair = Selection.Check(Path.Combine(parent, "inbox"), trust, Approval.Practice, DateTimeOffset.UtcNow);
         cert = new CertificateRequest("CN=Fictional reviewer", key, HashAlgorithmName.SHA256)
-            .CreateSelfSigned(now.AddMinutes(-1), now.AddHours(2));
+            .CreateSelfSigned(now.AddMinutes(-1), now.AddHours(4));
         var p = new ReviewInput(Inbox("candidate.json"), Inbox("baseline.json"),
             new(Inbox("installer.bin"), Inbox("desktop.bin"), Inbox("service.zip")),
             trust.PublisherSha256, pair.After.BackendManifestSha256,

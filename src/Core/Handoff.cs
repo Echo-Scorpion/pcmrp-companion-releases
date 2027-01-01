@@ -27,6 +27,8 @@ public sealed record HandoffReview(string FromVersion, string Version, string So
     public bool SafeToDisconnect => false;
     public bool OrderIssued => false;
     public string? BeforePublication => UpgradeRoute == Evidence.Staged ? Qualification.ClientGate : null;
+    public DateTimeOffset? StartBeforeUtc => DecisionSha256 == null ? null :
+        WindowEndUtc.AddMinutes(-RecoveryMinutes - ObservationMinutes - ExpectedMinutes);
 }
 
 public sealed record SealedHandoff(Guid OperationId, string CandidateSha256, string Destination,
@@ -88,9 +90,9 @@ public static class Handoff
         if (staged && !Evidence.DistinctBuilds(before, selection.Candidate))
             holds.Add(Qualification.StagedIdentities);
         bool EnoughTime(DateTimeOffset at) => at >= now && p.WindowEndUtc.Offset == TimeSpan.Zero
-            && p.WindowEndUtc > at && p.WindowEndUtc - at <= TimeSpan.FromHours(1)
-            && p.RecoveryMinutes is >= 1 and <= 59 && p.ObservationMinutes is >= 1 and <= 59
-            && p.ExpectedMinutes is >= 1 and <= 59 && p.WindowEndUtc - at >
+            && p.WindowEndUtc > at && p.WindowEndUtc - at <= TimeSpan.FromHours(staged ? 24 : 1)
+            && p.RecoveryMinutes is >= 1 and <= 720 && p.ObservationMinutes is >= 1 and <= 720
+            && p.ExpectedMinutes is >= 1 and < 1440 && p.WindowEndUtc - at >
                 TimeSpan.FromMinutes(p.RecoveryMinutes + p.ObservationMinutes + p.ExpectedMinutes);
         var windowValid = EnoughTime(now);
         if (!windowValid)
@@ -162,6 +164,7 @@ public static class Handoff
         Console.WriteLine("Private destination folder " + final);
         var confirmation = $"APPROVE {data.Report.Version} {expected[^12..]}";
         Console.WriteLine("This signs a production order for the displayed pair and destination.");
+        Console.WriteLine($"The receiver must take custody before {data.Report.StartBeforeUtc:O}.");
         Console.WriteLine("Check the window, operator acceptance, recovery owner and stop conditions.");
         Console.WriteLine("To sign this order type " + confirmation);
         Wire.Require(Console.ReadLine() == confirmation, "Order cancelled.");
@@ -282,10 +285,12 @@ public static class Handoff
         Wire.Require(current >= approved && current < approval.LatestStart.AddMinutes(-p.ExpectedMinutes),
             "Insufficient time to accept delivery.");
         var signature = Sign(Wire.Write(approval));
-        var seal = new DeliverySeal(DeliverySeal.Domain, approval.OperationId, Wire.Digest(signature), expected,
+        var domain = p.UpgradeRoute == Evidence.Staged && approval.EndUtc - approved > TimeSpan.FromHours(1)
+            ? DeliverySeal.StagedWindowDomain : DeliverySeal.Domain;
+        var seal = new DeliverySeal(domain, approval.OperationId, Wire.Digest(signature), expected,
             report.StableSha256, report.SetupSha256, length, report.TargetSha256, report.ProcedureSha256,
             p.ExpectedMinutes, approval.EndUtc);
-        seal.RequireCanStart(approval, signature, current);
+        seal.RequireCanStart(approval, signature, current, p.UpgradeRoute);
         var link = Sign(Wire.Write(seal));
         Write("distribution.p7m", link);
         var pending = Path.Combine(folder, ".pending-" + approval.OperationId.ToString("N"));
@@ -306,7 +311,7 @@ public static class Handoff
         {
             var last = DateTimeOffset.UtcNow;
             Wire.Require(last >= current, "Clock moved backwards.");
-            seal.RequireCanStart(approval, signature, last);
+            seal.RequireCanStart(approval, signature, last, p.UpgradeRoute);
             File.Move(pending, Path.Combine(folder, "approval.p7m"));
         }
         catch
